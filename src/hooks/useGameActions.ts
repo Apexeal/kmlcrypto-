@@ -69,6 +69,7 @@ import {
 import { createScenarioState } from '../engine/scenarios';
 import {
   advanceOneStep,
+  applyActionAffinity,
   buildDefaultConglomerate,
   BUSINESS_ORDER,
   calculatePartTradeInCost,
@@ -109,6 +110,7 @@ import {
 } from '../engine/simulation';
 import {
   acquireTargetCompany,
+  declineAcquisitionOffers,
   fundBusinessTurnaround,
   inspectAcquisitionTarget,
   refreshAcquisitionMarket,
@@ -615,7 +617,7 @@ export function useGameActions() {
       if (!prev) return prev;
       const target = prev.coins[symbol];
       if (!target || target.unlocked || prev.cash < target.unlockCostUsd) return prev;
-      return {
+      const nextState: GameState = {
         ...prev,
         cash: prev.cash - target.unlockCostUsd,
         currentCycleStats: {
@@ -645,6 +647,12 @@ export function useGameActions() {
           ...prev.news,
         ].slice(0, 60),
       };
+      return applyActionAffinity(
+        nextState,
+        `coin_unlock_${symbol}`,
+        { MARKET_INTEL: 4.5 },
+        { oneTime: true }
+      );
     });
     return true;
   };
@@ -1127,6 +1135,16 @@ export function useGameActions() {
           }
         : prev
     );
+    setState((prev) =>
+      prev
+        ? applyActionAffinity(
+            prev,
+            `tinker_${slot}`,
+            { HARDWARE_ENG: 4, MINING: 2 },
+            { cooldownWindowSteps: 3, maxInWindow: 2, trivialDecay: true }
+          )
+        : prev
+    );
 
     const costLabel =
       netCost >= 0
@@ -1320,6 +1338,16 @@ export function useGameActions() {
               };
             }),
           }
+        : prev
+    );
+    setState((prev) =>
+      prev
+        ? applyActionAffinity(
+            prev,
+            'tinker_gpu_add',
+            { HARDWARE_ENG: 3.5, MINING: 1.5 },
+            { cooldownWindowSteps: 3, maxInWindow: 2, trivialDecay: true }
+          )
         : prev
     );
     return {
@@ -1673,7 +1701,7 @@ export function useGameActions() {
     setState((prev) => {
       if (!prev) return prev;
       const targetIds = new Set(targets.map((t) => t.id));
-      return {
+      const nextState: GameState = {
         ...prev,
         cash: prev.cash - totalCost,
         currentCycleStats: {
@@ -1705,6 +1733,12 @@ export function useGameActions() {
             : r
         ),
       };
+      return applyActionAffinity(
+        nextState,
+        'repair_rigs',
+        { MANUFACTURING: 3, MINING: 1.5 },
+        { cooldownWindowSteps: 4, maxInWindow: 1, trivialDecay: true }
+      );
     });
     return { ok: true, count: targets.length, cost: totalCost };
   };
@@ -1783,7 +1817,7 @@ export function useGameActions() {
     soundFx.playCash();
     setState((prev) => {
       if (!prev) return prev;
-      return {
+      const nextState: GameState = {
         ...prev,
         cash: prev.cash - cost,
         currentCycleStats: {
@@ -1822,6 +1856,12 @@ export function useGameActions() {
           };
         }),
       };
+      return applyActionAffinity(
+        nextState,
+        'repair_component',
+        { MANUFACTURING: 2.5, MINING: 1.2 },
+        { cooldownWindowSteps: 4, maxInWindow: 1, trivialDecay: true }
+      );
     });
 
     return {
@@ -2203,7 +2243,7 @@ export function useGameActions() {
 
       soundFx.playCash();
       showBanner(`Deployed "${config.name}" into ${fac.name}.`);
-      return {
+      const nextState: GameState = {
         ...prev,
         cash: prev.cash - cost,
         fab:
@@ -2238,6 +2278,12 @@ export function useGameActions() {
         ].slice(0, 200),
         rigs: [...prev.rigs, newRig],
       };
+      return applyActionAffinity(
+        nextState,
+        `deploy_rig_${prev.stepCount}`,
+        { MINING: 7 },
+        { cooldownWindowSteps: 2, maxInWindow: 2 }
+      );
     });
     return true;
   };
@@ -2313,25 +2359,30 @@ export function useGameActions() {
           createdStep: prev.stepCount,
         });
       }
-      return {
-        ...prev,
-        cash: prev.cash - totalCost,
-        rigs: curRigs,
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + totalCost,
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - totalCost,
+          rigs: curRigs,
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + totalCost,
+          },
+          stats: {
+            ...prev.stats,
+            rigPurchasesCount: prev.stats.rigPurchasesCount + count,
+            totalHardwareSpendUsd: prev.stats.totalHardwareSpendUsd + totalCost,
+            usedOnlyEligible: false,
+          },
+          transactions: [
+            makeTx(prev.stepCount, 'HARDWARE', -totalCost, `Bulk cloned ${count}x ${src.name}`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
         },
-        stats: {
-          ...prev.stats,
-          rigPurchasesCount: prev.stats.rigPurchasesCount + count,
-          totalHardwareSpendUsd: prev.stats.totalHardwareSpendUsd + totalCost,
-          usedOnlyEligible: false,
-        },
-        transactions: [
-          makeTx(prev.stepCount, 'HARDWARE', -totalCost, `Bulk cloned ${count}x ${src.name}`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-      };
+        `clone_rig_${prev.stepCount}`,
+        { MINING: 6 },
+        { cooldownWindowSteps: 2, maxInWindow: 2 }
+      );
     });
     return {
       ok: true,
@@ -2417,31 +2468,36 @@ export function useGameActions() {
         createdStep: prev.stepCount,
       };
       showBanner(`Purchased ${item.title} (${formatUsd(item.listPriceUsd)}).`);
-      return {
-        ...prev,
-        cash: prev.cash - item.listPriceUsd,
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + item.listPriceUsd,
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - item.listPriceUsd,
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + item.listPriceUsd,
+          },
+          stats: {
+            ...prev.stats,
+            rigPurchasesCount: prev.stats.rigPurchasesCount + 1,
+            usedRigPurchasesCount: prev.stats.usedRigPurchasesCount + 1,
+            totalHardwareSpendUsd: prev.stats.totalHardwareSpendUsd + item.listPriceUsd,
+          },
+          transactions: [
+            makeTx(
+              prev.stepCount,
+              'HARDWARE',
+              -item.listPriceUsd,
+              `Used market purchase: ${item.title} (${assignedCoin})`
+            ),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
+          usedMarketListings: (prev.usedMarketListings ?? []).filter((l) => l.id !== listingId),
+          rigs: [...prev.rigs, newRig],
         },
-        stats: {
-          ...prev.stats,
-          rigPurchasesCount: prev.stats.rigPurchasesCount + 1,
-          usedRigPurchasesCount: prev.stats.usedRigPurchasesCount + 1,
-          totalHardwareSpendUsd: prev.stats.totalHardwareSpendUsd + item.listPriceUsd,
-        },
-        transactions: [
-          makeTx(
-            prev.stepCount,
-            'HARDWARE',
-            -item.listPriceUsd,
-            `Used market purchase: ${item.title} (${assignedCoin})`
-          ),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-        usedMarketListings: (prev.usedMarketListings ?? []).filter((l) => l.id !== listingId),
-        rigs: [...prev.rigs, newRig],
-      };
+        'buy_used_rig',
+        { MINING: 5 },
+        { cooldownWindowSteps: 3, maxInWindow: 2 }
+      );
     });
     return {
       ok: true,
@@ -2519,23 +2575,28 @@ export function useGameActions() {
       showBanner(
         `Installed ${spec.name} in ${pickedRoom?.name ?? 'Facility'} (+${spec.coolingPowerC}°C).`
       );
-      return {
-        ...prev,
-        cash: prev.cash - costNow,
-        coolingUnits: [...(prev.coolingUnits ?? []), newUnit],
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + costNow,
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - costNow,
+          coolingUnits: [...(prev.coolingUnits ?? []), newUnit],
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + costNow,
+          },
+          stats: {
+            ...prev.stats,
+            totalCoolingSpendUsd: prev.stats.totalCoolingSpendUsd + costNow,
+          },
+          transactions: [
+            makeTx(prev.stepCount, 'FACILITY', -costNow, `Installed ${spec.name}`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
         },
-        stats: {
-          ...prev.stats,
-          totalCoolingSpendUsd: prev.stats.totalCoolingSpendUsd + costNow,
-        },
-        transactions: [
-          makeTx(prev.stepCount, 'FACILITY', -costNow, `Installed ${spec.name}`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-      };
+        'add_cooling_unit',
+        { MINING: 3 },
+        { cooldownWindowSteps: 4, maxInWindow: 2, trivialDecay: true }
+      );
     });
     return true;
   };
@@ -2627,49 +2688,54 @@ export function useGameActions() {
           : `Moved mining operations to ${fac.name}.`
       );
 
-      return {
-        ...prev,
-        cash: prev.cash - cost,
-        facilityId,
-        facilityExtraRooms: 0,
-        ownedFacilityIds: nextOwned,
-        rigs: reallocatedRigs,
-        coolingUnits: reallocatedCoolers,
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
-        },
-        stats: {
-          ...prev.stats,
-          totalFacilitySpendUsd: prev.stats.totalFacilitySpendUsd + cost,
-        },
-        transactions:
-          cost > 0
-            ? [
-                makeTx(
-                  prev.stepCount,
-                  'FACILITY',
-                  -cost,
-                  `${action === 'BUY' ? 'Purchased' : 'Leased'} ${fac.name}`
-                ),
-                ...(prev.transactions ?? []),
-              ].slice(0, 200)
-            : prev.transactions,
-        news: [
-          {
-            id: `news_fac_${Date.now()}`,
-            step: prev.stepCount,
-            stepLabel: formatStepLabel(prev.stepCount),
-            title: `Facility Expansion: ${fac.name}`,
-            detail:
-              action === 'BUY'
-                ? `Acquired full ownership of ${fac.name} (${fac.maxRigs} rig slots, ${fac.maxPowerKw} kW).`
-                : `Relocated operations to ${fac.name} (${fac.maxRigs} rig slots, ${fac.maxPowerKw} kW).`,
-            category: 'FACILITY' as const,
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - cost,
+          facilityId,
+          facilityExtraRooms: 0,
+          ownedFacilityIds: nextOwned,
+          rigs: reallocatedRigs,
+          coolingUnits: reallocatedCoolers,
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
           },
-          ...prev.news,
-        ].slice(0, 60),
-      };
+          stats: {
+            ...prev.stats,
+            totalFacilitySpendUsd: prev.stats.totalFacilitySpendUsd + cost,
+          },
+          transactions:
+            cost > 0
+              ? [
+                  makeTx(
+                    prev.stepCount,
+                    'FACILITY',
+                    -cost,
+                    `${action === 'BUY' ? 'Purchased' : 'Leased'} ${fac.name}`
+                  ),
+                  ...(prev.transactions ?? []),
+                ].slice(0, 200)
+              : prev.transactions,
+          news: [
+            {
+              id: `news_fac_${Date.now()}`,
+              step: prev.stepCount,
+              stepLabel: formatStepLabel(prev.stepCount),
+              title: `Facility Expansion: ${fac.name}`,
+              detail:
+                action === 'BUY'
+                  ? `Acquired full ownership of ${fac.name} (${fac.maxRigs} rig slots, ${fac.maxPowerKw} kW).`
+                  : `Relocated operations to ${fac.name} (${fac.maxRigs} rig slots, ${fac.maxPowerKw} kW).`,
+              category: 'FACILITY' as const,
+            },
+            ...prev.news,
+          ].slice(0, 60),
+        },
+        `facility_${facilityId}_${action}`,
+        { MINING: action === 'BUY' ? 8 : 4 },
+        { oneTime: action === 'BUY', cooldownWindowSteps: 6, maxInWindow: 1 }
+      );
     });
     return true;
   };
@@ -2778,34 +2844,39 @@ export function useGameActions() {
       const cur = prev.facilityExtraRooms ?? 0;
       const c = getFacilityRoomExpansionCost(prev.facilityId, cur);
       if (cur >= profile.maxExpansions || prev.cash < c) return prev;
-      return {
-        ...prev,
-        cash: prev.cash - c,
-        facilityExtraRooms: cur + 1,
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + c,
-        },
-        stats: {
-          ...prev.stats,
-          totalFacilitySpendUsd: prev.stats.totalFacilitySpendUsd + c,
-        },
-        transactions: [
-          makeTx(prev.stepCount, 'FACILITY', -c, `Built ${fac.name} Expansion Wing #${cur + 1}`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-        news: [
-          {
-            id: `news_exp_${Date.now()}`,
-            step: prev.stepCount,
-            stepLabel: formatStepLabel(prev.stepCount),
-            title: `Wing Constructed: ${fac.name}`,
-            detail: `Added Expansion Wing #${cur + 1} (+${profile.expansionSlots} cold-aisle slots, -2°C ambient).`,
-            category: 'FACILITY' as const,
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - c,
+          facilityExtraRooms: cur + 1,
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + c,
           },
-          ...prev.news,
-        ].slice(0, 60),
-      };
+          stats: {
+            ...prev.stats,
+            totalFacilitySpendUsd: prev.stats.totalFacilitySpendUsd + c,
+          },
+          transactions: [
+            makeTx(prev.stepCount, 'FACILITY', -c, `Built ${fac.name} Expansion Wing #${cur + 1}`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
+          news: [
+            {
+              id: `news_exp_${Date.now()}`,
+              step: prev.stepCount,
+              stepLabel: formatStepLabel(prev.stepCount),
+              title: `Wing Constructed: ${fac.name}`,
+              detail: `Added Expansion Wing #${cur + 1} (+${profile.expansionSlots} cold-aisle slots, -2°C ambient).`,
+              category: 'FACILITY' as const,
+            },
+            ...prev.news,
+          ].slice(0, 60),
+        },
+        `expand_wings_${prev.facilityId}_${cur + 1}`,
+        { MINING: 5, MINING_SERVICES: 5 },
+        { oneTime: true }
+      );
     });
     return {
       ok: true,
@@ -2852,26 +2923,31 @@ export function useGameActions() {
       const lvl = prev.facilityUpgrades?.[upgradeId] ?? 0;
       const c = getFacilityUpgradeCost(upgradeId, lvl);
       if (lvl >= spec.maxLevel || prev.cash < c) return prev;
-      return {
-        ...prev,
-        cash: prev.cash - c,
-        facilityUpgrades: {
-          ...(prev.facilityUpgrades ?? {}),
-          [upgradeId]: lvl + 1,
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - c,
+          facilityUpgrades: {
+            ...(prev.facilityUpgrades ?? {}),
+            [upgradeId]: lvl + 1,
+          },
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + c,
+          },
+          stats: {
+            ...prev.stats,
+            totalFacilitySpendUsd: prev.stats.totalFacilitySpendUsd + c,
+          },
+          transactions: [
+            makeTx(prev.stepCount, 'FACILITY', -c, `Facility upgrade: ${spec.name} Lv ${lvl + 1}`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
         },
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + c,
-        },
-        stats: {
-          ...prev.stats,
-          totalFacilitySpendUsd: prev.stats.totalFacilitySpendUsd + c,
-        },
-        transactions: [
-          makeTx(prev.stepCount, 'FACILITY', -c, `Facility upgrade: ${spec.name} Lv ${lvl + 1}`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-      };
+        `fac_upgrade_${upgradeId}_${lvl + 1}`,
+        { MINING: 4.5 },
+        { oneTime: true }
+      );
     });
     return { ok: true, summary: `Upgraded ${spec.name} to Lv ${curLevel + 1} (${formatUsd(cost)}).` };
   };
@@ -2896,21 +2972,26 @@ export function useGameActions() {
     showBanner(`Switched utility power contract to ${spec.name}.`);
     setState((prev) =>
       prev
-        ? {
-            ...prev,
-            powerContractId: contractId,
-            news: [
-              {
-                id: `news_pwr_${Date.now()}`,
-                step: prev.stepCount,
-                stepLabel: formatStepLabel(prev.stepCount),
-                title: `Power Contract: ${spec.name}`,
-                detail: spec.summary,
-                category: 'FACILITY' as const,
-              },
-              ...prev.news,
-            ].slice(0, 60),
-          }
+        ? applyActionAffinity(
+            {
+              ...prev,
+              powerContractId: contractId,
+              news: [
+                {
+                  id: `news_pwr_${Date.now()}`,
+                  step: prev.stepCount,
+                  stepLabel: formatStepLabel(prev.stepCount),
+                  title: `Power Contract: ${spec.name}`,
+                  detail: spec.summary,
+                  category: 'FACILITY' as const,
+                },
+                ...prev.news,
+              ].slice(0, 60),
+            },
+            'select_power_contract',
+            { MINING: 3 },
+            { cooldownWindowSteps: 12, maxInWindow: 1, trivialDecay: true }
+          )
         : prev
     );
     return { ok: true, summary: `Signed ${spec.name}: ${spec.summary}` };
@@ -2946,7 +3027,7 @@ export function useGameActions() {
       soundFx.playCash();
       showBanner(`Hired ${name} (${s.title}).`);
 
-      return {
+      const nextState: GameState = {
         ...prev,
         cash: prev.cash - s.hireCost,
         currentCycleStats: {
@@ -2972,6 +3053,17 @@ export function useGameActions() {
           },
         ],
       };
+      const roleDeltas =
+        role === 'ANALYST' || role === 'PR_STRATEGIST'
+          ? { MARKET_INTEL: 6 }
+          : role === 'RESEARCHER' || role === 'SYS_ENGINEER'
+          ? { HARDWARE_ENG: 6 }
+          : { MINING_SERVICES: 4, MINING: 2 };
+      return applyActionAffinity(nextState, `hire_role_${role}`, roleDeltas, {
+        cooldownWindowSteps: 12,
+        maxInWindow: 1,
+        trivialDecay: true,
+      });
     });
     return true;
   };
@@ -3244,51 +3336,56 @@ export function useGameActions() {
       soundFx.playMilestone();
       showBanner(`Launched ${c.name} targeting ${targetCoin}.`);
 
-      return {
-        ...prev,
-        cash: prev.cash - c.cost,
-        mediaCredibility: Math.max(5, Math.min(100, prev.mediaCredibility + credibilityDelta)),
-        regulatoryScrutiny: nextScrutiny,
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + c.cost,
-        },
-        transactions: [
-          makeTx(prev.stepCount, 'EVENT', -c.cost, `PR Campaign: ${c.name} (${targetCoin})`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-        campaignCooldowns: {
-          ...prev.campaignCooldowns,
-          [c.id]: prev.stepCount + Math.round(c.cooldownSteps * cdMult),
-        },
-        activeCampaigns: [
-          ...prev.activeCampaigns,
-          {
-            id: `camp_${Date.now()}`,
-            templateId: c.id,
-            name: c.name,
-            targetCoin,
-            direction: c.direction,
-            stepsRemaining: c.durationSteps,
-            totalSteps: c.durationSteps,
-            stepPriceImpulse: stepImpulse,
-            sentimentDeltaPerStep: sentimentPerStep,
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - c.cost,
+          mediaCredibility: Math.max(5, Math.min(100, prev.mediaCredibility + credibilityDelta)),
+          regulatoryScrutiny: nextScrutiny,
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + c.cost,
           },
-        ],
-        news: [
-          {
-            id: `news_pr_${Date.now()}`,
-            step: prev.stepCount,
-            stepLabel: formatStepLabel(prev.stepCount),
-            title: `${c.name} Hits ${targetCoin} Markets`,
-            detail: `${
-              c.direction === 'HYPE' ? 'Bullish coverage' : 'Critical rumors'
-            } circulating across crypto media.`,
-            category: 'PR' as const,
+          transactions: [
+            makeTx(prev.stepCount, 'EVENT', -c.cost, `PR Campaign: ${c.name} (${targetCoin})`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
+          campaignCooldowns: {
+            ...prev.campaignCooldowns,
+            [c.id]: prev.stepCount + Math.round(c.cooldownSteps * cdMult),
           },
-          ...prev.news,
-        ].slice(0, 60),
-      };
+          activeCampaigns: [
+            ...prev.activeCampaigns,
+            {
+              id: `camp_${Date.now()}`,
+              templateId: c.id,
+              name: c.name,
+              targetCoin,
+              direction: c.direction,
+              stepsRemaining: c.durationSteps,
+              totalSteps: c.durationSteps,
+              stepPriceImpulse: stepImpulse,
+              sentimentDeltaPerStep: sentimentPerStep,
+            },
+          ],
+          news: [
+            {
+              id: `news_pr_${Date.now()}`,
+              step: prev.stepCount,
+              stepLabel: formatStepLabel(prev.stepCount),
+              title: `${c.name} Hits ${targetCoin} Markets`,
+              detail: `${
+                c.direction === 'HYPE' ? 'Bullish coverage' : 'Critical rumors'
+              } circulating across crypto media.`,
+              category: 'PR' as const,
+            },
+            ...prev.news,
+          ].slice(0, 60),
+        },
+        `pr_campaign_${c.id}`,
+        { MARKET_INTEL: 6 },
+        { cooldownWindowSteps: 3, maxInWindow: 2 }
+      );
     });
     return true;
   };
@@ -3311,11 +3408,16 @@ export function useGameActions() {
     soundFx.playMilestone();
     setState((prev) =>
       prev && !prev.activeContract
-        ? {
-            ...prev,
-            activeContract: target,
-            availableContracts: prev.availableContracts.filter((c) => c.id !== contractId),
-          }
+        ? applyActionAffinity(
+            {
+              ...prev,
+              activeContract: target,
+              availableContracts: prev.availableContracts.filter((c) => c.id !== contractId),
+            },
+            'accept_contract',
+            { MINING_SERVICES: 3 },
+            { cooldownWindowSteps: 8, maxInWindow: 1, trivialDecay: true }
+          )
         : prev
     );
     return { ok: true };
@@ -3360,17 +3462,24 @@ export function useGameActions() {
   const handleToggleSiphon = (enable: boolean): boolean => {
     if (!state) return false;
     soundFx.playClick();
-    setState((prev) =>
-      prev
-        ? {
-            ...prev,
-            underground: { ...prev.underground, powerSiphonActive: enable },
-            stats: enable
-              ? { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 }
-              : prev.stats,
-          }
-        : prev
-    );
+    setState((prev) => {
+      if (!prev) return prev;
+      const next: GameState = {
+        ...prev,
+        underground: { ...prev.underground, powerSiphonActive: enable },
+        stats: enable
+          ? { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 }
+          : prev.stats,
+      };
+      return enable
+        ? applyActionAffinity(
+            next,
+            'toggle_siphon_on',
+            { UNDERGROUND: 4 },
+            { cooldownWindowSteps: 12, maxInWindow: 1, trivialDecay: true }
+          )
+        : next;
+    });
     return true;
   };
 
@@ -3394,26 +3503,31 @@ export function useGameActions() {
     soundFx.playAlert();
     setState((prev) =>
       prev
-        ? {
-            ...prev,
-            cash: prev.cash - cost,
-            regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 18),
-            currentCycleStats: {
-              ...prev.currentCycleStats,
-              otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
+        ? applyActionAffinity(
+            {
+              ...prev,
+              cash: prev.cash - cost,
+              regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 18),
+              currentCycleStats: {
+                ...prev.currentCycleStats,
+                otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
+              },
+              transactions: [
+                makeTx(prev.stepCount, 'EVENT', -cost, `Shadow botnet lease (${coin})`),
+                ...(prev.transactions ?? []),
+              ].slice(0, 200),
+              underground: {
+                ...prev.underground,
+                botnetCoin: coin,
+                botnetBonusHash: bonusHash,
+                botnetStepsRemaining: 8,
+              },
+              stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
             },
-            transactions: [
-              makeTx(prev.stepCount, 'EVENT', -cost, `Shadow botnet lease (${coin})`),
-              ...(prev.transactions ?? []),
-            ].slice(0, 200),
-            underground: {
-              ...prev.underground,
-              botnetCoin: coin,
-              botnetBonusHash: bonusHash,
-              botnetStepsRemaining: 8,
-            },
-            stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-          }
+            `rent_botnet_${prev.stepCount}`,
+            { UNDERGROUND: 5.5 },
+            { cooldownWindowSteps: 4, maxInWindow: 1 }
+          )
         : prev
     );
     return { ok: true, cost };
@@ -3440,38 +3554,43 @@ export function useGameActions() {
       const target = prev.coins[coin];
       const nextPrice = target.priceUsd * 1.26;
       const stepLabel = formatStepLabel(prev.stepCount);
-      return {
-        ...prev,
-        cash: prev.cash - cost,
-        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 20),
-        mediaCredibility: Math.max(5, prev.mediaCredibility - 5),
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
-        },
-        transactions: [
-          makeTx(prev.stepCount, 'EVENT', -cost, `Dark-pool wash spike (${coin})`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-        underground: {
-          ...prev.underground,
-          washCooldownStep: prev.stepCount + 12,
-        },
-        coins: {
-          ...prev.coins,
-          [coin]: {
-            ...target,
-            prevPriceUsd: target.priceUsd,
-            priceUsd: nextPrice,
-            sentiment: Math.min(100, target.sentiment + 26),
-            priceHistory: [
-              ...target.priceHistory,
-              { step: prev.stepCount, stepLabel, price: nextPrice },
-            ].slice(-365),
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - cost,
+          regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 20),
+          mediaCredibility: Math.max(5, prev.mediaCredibility - 5),
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
           },
+          transactions: [
+            makeTx(prev.stepCount, 'EVENT', -cost, `Dark-pool wash spike (${coin})`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
+          underground: {
+            ...prev.underground,
+            washCooldownStep: prev.stepCount + 12,
+          },
+          coins: {
+            ...prev.coins,
+            [coin]: {
+              ...target,
+              prevPriceUsd: target.priceUsd,
+              priceUsd: nextPrice,
+              sentiment: Math.min(100, target.sentiment + 26),
+              priceHistory: [
+                ...target.priceHistory,
+                { step: prev.stepCount, stepLabel, price: nextPrice },
+              ].slice(-365),
+            },
+          },
+          stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
         },
-        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-      };
+        `wash_trade_${prev.stepCount}`,
+        { UNDERGROUND: 5 },
+        { cooldownWindowSteps: 4, maxInWindow: 1 }
+      );
     });
     return { ok: true, cost };
   };
@@ -3499,45 +3618,50 @@ export function useGameActions() {
       const target = prev.coins[coin];
       const nextPrice = target.priceUsd * 1.42;
       const stepLabel = formatStepLabel(prev.stepCount);
-      return {
-        ...prev,
-        cash: prev.cash - cost - fine,
-        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 26 + (traced ? 8 : 0)),
-        mediaCredibility: Math.max(5, prev.mediaCredibility - 8),
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost + fine,
-        },
-        transactions: [
-          ...(fine > 0
-            ? [
-                makeTx(
-                  prev.stepCount,
-                  'EVENT',
-                  -fine,
-                  `Regulator fine: traced pump & dump (${coin})`
-                ),
-              ]
-            : []),
-          makeTx(prev.stepCount, 'EVENT', -cost, `Shell-account pump & dump (${coin})`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-        underground: { ...prev.underground, washCooldownStep: prev.stepCount + 18 },
-        coins: {
-          ...prev.coins,
-          [coin]: {
-            ...target,
-            prevPriceUsd: target.priceUsd,
-            priceUsd: nextPrice,
-            sentiment: Math.min(100, target.sentiment + 34),
-            priceHistory: [
-              ...target.priceHistory,
-              { step: prev.stepCount, stepLabel, price: nextPrice },
-            ].slice(-365),
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - cost - fine,
+          regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 26 + (traced ? 8 : 0)),
+          mediaCredibility: Math.max(5, prev.mediaCredibility - 8),
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost + fine,
           },
+          transactions: [
+            ...(fine > 0
+              ? [
+                  makeTx(
+                    prev.stepCount,
+                    'EVENT',
+                    -fine,
+                    `Regulator fine: traced pump & dump (${coin})`
+                  ),
+                ]
+              : []),
+            makeTx(prev.stepCount, 'EVENT', -cost, `Shell-account pump & dump (${coin})`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
+          underground: { ...prev.underground, washCooldownStep: prev.stepCount + 18 },
+          coins: {
+            ...prev.coins,
+            [coin]: {
+              ...target,
+              prevPriceUsd: target.priceUsd,
+              priceUsd: nextPrice,
+              sentiment: Math.min(100, target.sentiment + 34),
+              priceHistory: [
+                ...target.priceHistory,
+                { step: prev.stepCount, stepLabel, price: nextPrice },
+              ].slice(-365),
+            },
+          },
+          stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
         },
-        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-      };
+        `pump_dump_${prev.stepCount}`,
+        { UNDERGROUND: 5.5 },
+        { cooldownWindowSteps: 4, maxInWindow: 1 }
+      );
     });
     return {
       ok: true,
@@ -3571,31 +3695,36 @@ export function useGameActions() {
     soundFx.playAlert();
     setState((prev) => {
       if (!prev) return prev;
-      return {
-        ...prev,
-        cash: prev.cash + (refused ? 0 : demand),
-        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + (refused ? 28 : 20)),
-        mediaCredibility: Math.max(5, prev.mediaCredibility - 6),
-        transactions: refused
-          ? prev.transactions ?? []
-          : [
-              makeTx(prev.stepCount, 'EVENT', demand, `Protection racket: ${rival.name}`),
-              ...(prev.transactions ?? []),
-            ].slice(0, 200),
-        rivals: prev.rivals.map((rv) =>
-          rv.id === rivalId
-            ? {
-                ...rv,
-                hostility: Math.min(100, rv.hostility + (refused ? 26 : 18)),
-                lastActionSummary: refused
-                  ? 'Refused extortion demand and tipped off regulators'
-                  : 'Paid protection money under threat',
-              }
-            : rv
-        ),
-        underground: { ...prev.underground, extortCooldownStep: prev.stepCount + 10 },
-        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-      };
+      return applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash + (refused ? 0 : demand),
+          regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + (refused ? 28 : 20)),
+          mediaCredibility: Math.max(5, prev.mediaCredibility - 6),
+          transactions: refused
+            ? prev.transactions ?? []
+            : [
+                makeTx(prev.stepCount, 'EVENT', demand, `Protection racket: ${rival.name}`),
+                ...(prev.transactions ?? []),
+              ].slice(0, 200),
+          rivals: prev.rivals.map((rv) =>
+            rv.id === rivalId
+              ? {
+                  ...rv,
+                  hostility: Math.min(100, rv.hostility + (refused ? 26 : 18)),
+                  lastActionSummary: refused
+                    ? 'Refused extortion demand and tipped off regulators'
+                    : 'Paid protection money under threat',
+                }
+              : rv
+          ),
+          underground: { ...prev.underground, extortCooldownStep: prev.stepCount + 10 },
+          stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
+        },
+        `extort_rival_${prev.stepCount}`,
+        { UNDERGROUND: 5.5 },
+        { cooldownWindowSteps: 4, maxInWindow: 1 }
+      );
     });
     return {
       ok: true,
@@ -3619,30 +3748,35 @@ export function useGameActions() {
     soundFx.playAlert();
     setState((prev) =>
       prev
-        ? {
-            ...prev,
-            cash: prev.cash - cost,
-            regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 18),
-            currentCycleStats: {
-              ...prev.currentCycleStats,
-              otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
+        ? applyActionAffinity(
+            {
+              ...prev,
+              cash: prev.cash - cost,
+              regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 18),
+              currentCycleStats: {
+                ...prev.currentCycleStats,
+                otherSpendUsd: prev.currentCycleStats.otherSpendUsd + cost,
+              },
+              transactions: [
+                makeTx(prev.stepCount, 'EVENT', -cost, `DDoS sabotage vs ${rival.name}`),
+                ...(prev.transactions ?? []),
+              ].slice(0, 200),
+              rivals: prev.rivals.map((rv) =>
+                rv.id === rivalId
+                  ? {
+                      ...rv,
+                      disruptedSteps: 10,
+                      hostility: Math.min(100, rv.hostility + 22),
+                      lastActionSummary: 'Disabled by covert DDoS blitz',
+                    }
+                  : rv
+              ),
+              stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
             },
-            transactions: [
-              makeTx(prev.stepCount, 'EVENT', -cost, `DDoS sabotage vs ${rival.name}`),
-              ...(prev.transactions ?? []),
-            ].slice(0, 200),
-            rivals: prev.rivals.map((rv) =>
-              rv.id === rivalId
-                ? {
-                    ...rv,
-                    disruptedSteps: 10,
-                    hostility: Math.min(100, rv.hostility + 22),
-                    lastActionSummary: 'Disabled by covert DDoS blitz',
-                  }
-                : rv
-            ),
-            stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-          }
+            `sabotage_rival_${prev.stepCount}`,
+            { UNDERGROUND: 5.5 },
+            { cooldownWindowSteps: 4, maxInWindow: 1 }
+          )
         : prev
     );
     return { ok: true, cost };
@@ -3904,28 +4038,33 @@ export function useGameActions() {
           totalEarnedUsd: 0,
           createdStep: prev.stepCount,
         };
-        return {
-          ...prev,
-          cash: prev.cash - effectiveCostUsd,
-          regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + item.heatGain + traceHeat),
-          rigs: [...prev.rigs, newRig],
-          underground: {
-            ...prev.underground,
-            blackMarketListings: prev.underground.blackMarketListings.filter(
-              (b) => b.id !== listingId
-            ),
+        return applyActionAffinity(
+          {
+            ...prev,
+            cash: prev.cash - effectiveCostUsd,
+            regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + item.heatGain + traceHeat),
+            rigs: [...prev.rigs, newRig],
+            underground: {
+              ...prev.underground,
+              blackMarketListings: prev.underground.blackMarketListings.filter(
+                (b) => b.id !== listingId
+              ),
+            },
+            transactions: [
+              makeTx(prev.stepCount, 'HARDWARE', -effectiveCostUsd, `Black market: ${item.title}`),
+              ...(prev.transactions ?? []),
+            ].slice(0, 200),
+            stats: {
+              ...prev.stats,
+              covertOpsCount: prev.stats.covertOpsCount + 1,
+              rigPurchasesCount: prev.stats.rigPurchasesCount + 1,
+              usedOnlyEligible: false,
+            },
           },
-          transactions: [
-            makeTx(prev.stepCount, 'HARDWARE', -effectiveCostUsd, `Black market: ${item.title}`),
-            ...(prev.transactions ?? []),
-          ].slice(0, 200),
-          stats: {
-            ...prev.stats,
-            covertOpsCount: prev.stats.covertOpsCount + 1,
-            rigPurchasesCount: prev.stats.rigPurchasesCount + 1,
-            usedOnlyEligible: false,
-          },
-        };
+          'black_market_deal',
+          { UNDERGROUND: 6.5 },
+          { cooldownWindowSteps: 3, maxInWindow: 2 }
+        );
       });
       const lemonNote = isLemon
         ? ' WARNING: Contraband arrived with a degraded PSU/compute rail (inspect & repair!).'
@@ -3947,30 +4086,35 @@ export function useGameActions() {
       soundFx.playAlert();
       setState((prev) =>
         prev
-          ? {
-              ...prev,
-              cash: prev.cash - effectiveCostUsd,
-              regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + item.heatGain),
-              rigs: prev.rigs.map((r, i) =>
-                i === rigIdx ? { ...r, illicitMod: item.modId! } : r
-              ),
-              underground: {
-                ...prev.underground,
-                blackMarketListings: prev.underground.blackMarketListings.filter(
-                  (b) => b.id !== listingId
+          ? applyActionAffinity(
+              {
+                ...prev,
+                cash: prev.cash - effectiveCostUsd,
+                regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + item.heatGain),
+                rigs: prev.rigs.map((r, i) =>
+                  i === rigIdx ? { ...r, illicitMod: item.modId! } : r
                 ),
+                underground: {
+                  ...prev.underground,
+                  blackMarketListings: prev.underground.blackMarketListings.filter(
+                    (b) => b.id !== listingId
+                  ),
+                },
+                transactions: [
+                  makeTx(
+                    prev.stepCount,
+                    'HARDWARE',
+                    -effectiveCostUsd,
+                    `Flashed ${item.title} onto ${targetRig.name}`
+                  ),
+                  ...(prev.transactions ?? []),
+                ].slice(0, 200),
+                stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
               },
-              transactions: [
-                makeTx(
-                  prev.stepCount,
-                  'HARDWARE',
-                  -effectiveCostUsd,
-                  `Flashed ${item.title} onto ${targetRig.name}`
-                ),
-                ...(prev.transactions ?? []),
-              ].slice(0, 200),
-              stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-            }
+              'black_market_deal',
+              { UNDERGROUND: 6.5 },
+              { cooldownWindowSteps: 3, maxInWindow: 2 }
+            )
           : prev
       );
       return {
@@ -4458,6 +4602,16 @@ export function useGameActions() {
     return res;
   };
 
+  const handleDeclineAcquisitionOffers = (): { ok: boolean; summary: string } => {
+    if (!state) return { ok: false, summary: 'No active game.' };
+    const res = declineAcquisitionOffers(state);
+    if (res.ok) {
+      soundFx.playClick();
+      setState(res.nextState);
+    }
+    return { ok: res.ok, summary: res.summary };
+  };
+
   const handleFundBusinessTurnaround = (businessQuery: string): { ok: boolean; summary: string } => {
     if (!state) return { ok: false, summary: 'No active game.' };
     const res = fundBusinessTurnaround(state, businessQuery);
@@ -4942,6 +5096,7 @@ export function useGameActions() {
     handleInspectAcquisitionTarget,
     handleAcquireTargetCompany,
     handleRefreshAcquisitionMarket,
+    handleDeclineAcquisitionOffers,
     handleFundBusinessTurnaround,
     handleEstablishCorporateHQ,
     handleUpgradeCorporateHQ,

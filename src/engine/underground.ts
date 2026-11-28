@@ -12,6 +12,7 @@ import {
 } from '../types/game';
 import { formatStepLabel, formatUsd } from '../utils/format';
 import { createSeededRng } from '../utils/rng';
+import { applyActionAffinity } from './affinity';
 
 export const SHELL_COIN_DEV_COST = 900;
 export const SHELL_COIN_LAUNCH_COST = 2500;
@@ -142,21 +143,26 @@ export function developShellCoin(
     ok: true,
     cost: SHELL_COIN_DEV_COST,
     summary,
-    nextState: {
-      ...prev,
-      cash: prev.cash - SHELL_COIN_DEV_COST,
-      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 5),
-      currentCycleStats: {
-        ...prev.currentCycleStats,
-        otherSpendUsd: prev.currentCycleStats.otherSpendUsd + SHELL_COIN_DEV_COST,
+    nextState: applyActionAffinity(
+      {
+        ...prev,
+        cash: prev.cash - SHELL_COIN_DEV_COST,
+        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 5),
+        currentCycleStats: {
+          ...prev.currentCycleStats,
+          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + SHELL_COIN_DEV_COST,
+        },
+        transactions: [
+          makeTx(prev.stepCount, -SHELL_COIN_DEV_COST, `Shell token dev & whitepaper ($${ticker})`),
+          ...(prev.transactions ?? []),
+        ].slice(0, 200),
+        underground: nextUnderground,
+        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
       },
-      transactions: [
-        makeTx(prev.stepCount, -SHELL_COIN_DEV_COST, `Shell token dev & whitepaper ($${ticker})`),
-        ...(prev.transactions ?? []),
-      ].slice(0, 200),
-      underground: nextUnderground,
-      stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-    },
+      `ug_shell_dev_${ticker}`,
+      { UNDERGROUND: 5 },
+      { oneTime: true }
+    ),
   };
 }
 
@@ -218,22 +224,27 @@ export function seedShellCoinLiquidity(
     ok: true,
     cost: totalCost,
     summary,
-    nextState: {
-      ...prev,
-      cash: prev.cash - totalCost,
-      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + heatGain),
-      mediaCredibility: spoofAudit ? Math.max(5, prev.mediaCredibility - 2) : prev.mediaCredibility,
-      currentCycleStats: {
-        ...prev.currentCycleStats,
-        otherSpendUsd: prev.currentCycleStats.otherSpendUsd + totalCost,
+    nextState: applyActionAffinity(
+      {
+        ...prev,
+        cash: prev.cash - totalCost,
+        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + heatGain),
+        mediaCredibility: spoofAudit ? Math.max(5, prev.mediaCredibility - 2) : prev.mediaCredibility,
+        currentCycleStats: {
+          ...prev.currentCycleStats,
+          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + totalCost,
+        },
+        transactions: [
+          makeTx(prev.stepCount, -totalCost, `Seeded shell pool ($${coin.ticker})${spoofAudit ? ' + audit spoof' : ''}`),
+          ...(prev.transactions ?? []),
+        ].slice(0, 200),
+        underground: nextUnderground,
+        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
       },
-      transactions: [
-        makeTx(prev.stepCount, -totalCost, `Seeded shell pool ($${coin.ticker})${spoofAudit ? ' + audit spoof' : ''}`),
-        ...(prev.transactions ?? []),
-      ].slice(0, 200),
-      underground: nextUnderground,
-      stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-    },
+      `ug_shell_seed_${coin.ticker}`,
+      { UNDERGROUND: 4.5 },
+      { cooldownWindowSteps: 4, maxInWindow: 1, trivialDecay: true }
+    ),
   };
 }
 
@@ -286,22 +297,27 @@ export function launchShellCoin(
       ok: true,
       cost: 800,
       summary,
-      nextState: {
-        ...prev,
-        cash: prev.cash - 800,
-        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 10),
-        mediaCredibility: Math.max(5, prev.mediaCredibility - 2),
-        currentCycleStats: {
-          ...prev.currentCycleStats,
-          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + 800,
+      nextState: applyActionAffinity(
+        {
+          ...prev,
+          cash: prev.cash - 800,
+          regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 10),
+          mediaCredibility: Math.max(5, prev.mediaCredibility - 2),
+          currentCycleStats: {
+            ...prev.currentCycleStats,
+            otherSpendUsd: prev.currentCycleStats.otherSpendUsd + 800,
+          },
+          transactions: [
+            makeTx(prev.stepCount, -800, `Shell coin DEX listing ($${existing.ticker})`),
+            ...(prev.transactions ?? []),
+          ].slice(0, 200),
+          underground: nextUnderground,
+          stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
         },
-        transactions: [
-          makeTx(prev.stepCount, -800, `Shell coin DEX listing ($${existing.ticker})`),
-          ...(prev.transactions ?? []),
-        ].slice(0, 200),
-        underground: nextUnderground,
-        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-      },
+        `ug_shell_launch_${existing.ticker}`,
+        { UNDERGROUND: 7 },
+        { oneTime: true }
+      ),
     };
   }
 
@@ -343,22 +359,27 @@ export function launchShellCoin(
     18,
     -3
   );
-  const nextState: GameState = {
-    ...prev,
-    cash: prev.cash - SHELL_COIN_LAUNCH_COST,
-    regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 18),
-    mediaCredibility: Math.max(5, prev.mediaCredibility - 3),
-    currentCycleStats: {
-      ...prev.currentCycleStats,
-      otherSpendUsd: prev.currentCycleStats.otherSpendUsd + SHELL_COIN_LAUNCH_COST,
+  const nextState = applyActionAffinity(
+    {
+      ...prev,
+      cash: prev.cash - SHELL_COIN_LAUNCH_COST,
+      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 18),
+      mediaCredibility: Math.max(5, prev.mediaCredibility - 3),
+      currentCycleStats: {
+        ...prev.currentCycleStats,
+        otherSpendUsd: prev.currentCycleStats.otherSpendUsd + SHELL_COIN_LAUNCH_COST,
+      },
+      transactions: [
+        makeTx(prev.stepCount, -SHELL_COIN_LAUNCH_COST, `Shell coin launch ($${ticker})`),
+        ...(prev.transactions ?? []),
+      ].slice(0, 200),
+      underground: nextUnderground,
+      stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
     },
-    transactions: [
-      makeTx(prev.stepCount, -SHELL_COIN_LAUNCH_COST, `Shell coin launch ($${ticker})`),
-      ...(prev.transactions ?? []),
-    ].slice(0, 200),
-    underground: nextUnderground,
-    stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-  };
+    `ug_shell_launch_${ticker}`,
+    { UNDERGROUND: 7 },
+    { oneTime: true }
+  );
   return {
     ok: true,
     nextState,
@@ -404,21 +425,26 @@ export function shillShellCoin(prev: GameState, ticker: string): UndergroundResu
     0
   );
 
-  const nextState: GameState = {
-    ...prev,
-    cash: prev.cash - SHELL_SHILL_COST,
-    regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 6),
-    currentCycleStats: {
-      ...prev.currentCycleStats,
-      otherSpendUsd: prev.currentCycleStats.otherSpendUsd + SHELL_SHILL_COST,
+  const nextState = applyActionAffinity(
+    {
+      ...prev,
+      cash: prev.cash - SHELL_SHILL_COST,
+      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 6),
+      currentCycleStats: {
+        ...prev.currentCycleStats,
+        otherSpendUsd: prev.currentCycleStats.otherSpendUsd + SHELL_SHILL_COST,
+      },
+      transactions: [
+        makeTx(prev.stepCount, -SHELL_SHILL_COST, `Influencer shill campaign ($${coin.ticker})`),
+        ...(prev.transactions ?? []),
+      ].slice(0, 200),
+      underground: updatedUnderground,
+      stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
     },
-    transactions: [
-      makeTx(prev.stepCount, -SHELL_SHILL_COST, `Influencer shill campaign ($${coin.ticker})`),
-      ...(prev.transactions ?? []),
-    ].slice(0, 200),
-    underground: updatedUnderground,
-    stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-  };
+    'ug_shell_shill',
+    { UNDERGROUND: 2.5 },
+    { cooldownWindowSteps: 6, maxInWindow: 1, trivialDecay: true }
+  );
   return {
     ok: true,
     nextState,
@@ -485,25 +511,30 @@ export function rugShellCoin(prev: GameState, ticker: string): UndergroundResult
     -repLoss
   );
 
-  const nextState: GameState = {
-    ...prev,
-    cash: prev.cash + payout - fine,
-    regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + heatGain),
-    mediaCredibility: Math.max(5, prev.mediaCredibility - repLoss),
-    transactions: [
-      ...(fine > 0
-        ? [makeTx(prev.stepCount, -fine, `Regulator fine: traced rug pull ($${coin.ticker})`)]
-        : []),
-      makeTx(prev.stepCount, payout, `Rug pull proceeds ($${coin.ticker})`),
-      ...(prev.transactions ?? []),
-    ].slice(0, 200),
-    underground: nextUnderground,
-    stats: {
-      ...prev.stats,
-      covertOpsCount: prev.stats.covertOpsCount + 1,
-      totalFinesAndBribesUsd: prev.stats.totalFinesAndBribesUsd + fine,
+  const nextState = applyActionAffinity(
+    {
+      ...prev,
+      cash: prev.cash + payout - fine,
+      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + heatGain),
+      mediaCredibility: Math.max(5, prev.mediaCredibility - repLoss),
+      transactions: [
+        ...(fine > 0
+          ? [makeTx(prev.stepCount, -fine, `Regulator fine: traced rug pull ($${coin.ticker})`)]
+          : []),
+        makeTx(prev.stepCount, payout, `Rug pull proceeds ($${coin.ticker})`),
+        ...(prev.transactions ?? []),
+      ].slice(0, 200),
+      underground: nextUnderground,
+      stats: {
+        ...prev.stats,
+        covertOpsCount: prev.stats.covertOpsCount + 1,
+        totalFinesAndBribesUsd: prev.stats.totalFinesAndBribesUsd + fine,
+      },
     },
-  };
+    `ug_shell_rug_${coin.ticker}`,
+    { UNDERGROUND: 6 },
+    { oneTime: true }
+  );
   return {
     ok: true,
     nextState,
@@ -633,21 +664,26 @@ export function prepareVaultRaid(prev: GameState, rivalId: string): UndergroundR
     ok: true,
     cost: RAID_PREP_COST,
     summary,
-    nextState: {
-      ...prev,
-      cash: prev.cash - RAID_PREP_COST,
-      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 4),
-      currentCycleStats: {
-        ...prev.currentCycleStats,
-        otherSpendUsd: prev.currentCycleStats.otherSpendUsd + RAID_PREP_COST,
+    nextState: applyActionAffinity(
+      {
+        ...prev,
+        cash: prev.cash - RAID_PREP_COST,
+        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 4),
+        currentCycleStats: {
+          ...prev.currentCycleStats,
+          otherSpendUsd: prev.currentCycleStats.otherSpendUsd + RAID_PREP_COST,
+        },
+        transactions: [
+          makeTx(prev.stepCount, -RAID_PREP_COST, `Raid recon dossier (${rival.name})`),
+          ...(prev.transactions ?? []),
+        ].slice(0, 200),
+        underground: nextUg,
+        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
       },
-      transactions: [
-        makeTx(prev.stepCount, -RAID_PREP_COST, `Raid recon dossier (${rival.name})`),
-        ...(prev.transactions ?? []),
-      ].slice(0, 200),
-      underground: nextUg,
-      stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-    },
+      'ug_raid_prep',
+      { UNDERGROUND: 4.5 },
+      { cooldownWindowSteps: 6, maxInWindow: 1, trivialDecay: true }
+    ),
   };
 }
 
@@ -776,30 +812,35 @@ export function executePreparedRaid(
   return {
     ok: true,
     summary,
-    nextState: {
-      ...prev,
-      cash: prev.cash + netCash,
-      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + heatDelta),
-      mediaCredibility: Math.max(5, prev.mediaCredibility - repLoss),
-      transactions: [
-        makeTx(prev.stepCount, netCash, `Vault raid (${approach} vs ${rival.name})`),
-        ...(prev.transactions ?? []),
-      ].slice(0, 200),
-      rivals: prev.rivals.map((rv) =>
-        rv.id === rival.id
-          ? {
-              ...rv,
-              cashReserveUsd: Math.max(1000, rv.cashReserveUsd - stolen),
-              hashPowerIndex: Math.max(20, Math.round(rv.hashPowerIndex * 0.93)),
-              disruptedSteps: Math.max(rv.disruptedSteps, 5),
-              hostility: Math.min(100, rv.hostility + 20),
-              lastActionSummary: `Breached via ${approach}`,
-            }
-          : rv
-      ),
-      underground: nextUg,
-      stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-    },
+    nextState: applyActionAffinity(
+      {
+        ...prev,
+        cash: prev.cash + netCash,
+        regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + heatDelta),
+        mediaCredibility: Math.max(5, prev.mediaCredibility - repLoss),
+        transactions: [
+          makeTx(prev.stepCount, netCash, `Vault raid (${approach} vs ${rival.name})`),
+          ...(prev.transactions ?? []),
+        ].slice(0, 200),
+        rivals: prev.rivals.map((rv) =>
+          rv.id === rival.id
+            ? {
+                ...rv,
+                cashReserveUsd: Math.max(1000, rv.cashReserveUsd - stolen),
+                hashPowerIndex: Math.max(20, Math.round(rv.hashPowerIndex * 0.93)),
+                disruptedSteps: Math.max(rv.disruptedSteps, 5),
+                hostility: Math.min(100, rv.hostility + 20),
+                lastActionSummary: `Breached via ${approach}`,
+              }
+            : rv
+        ),
+        underground: nextUg,
+        stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
+      },
+      'ug_raid_exec',
+      { UNDERGROUND: 9 },
+      { cooldownWindowSteps: 8, maxInWindow: 1 }
+    ),
   };
 }
 
@@ -906,30 +947,35 @@ export function resolveRaid(
     -8
   );
 
-  const nextState: GameState = {
-    ...prev,
-    cash: prev.cash + stolen,
-    regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 24),
-    mediaCredibility: Math.max(5, prev.mediaCredibility - 8),
-    transactions: [
-      makeTx(prev.stepCount, stolen, `Vault raid proceeds (${rival.name})`),
-      ...(prev.transactions ?? []),
-    ].slice(0, 200),
-    rivals: prev.rivals.map((rv) =>
-      rv.id === rivalId
-        ? {
-            ...rv,
-            cashReserveUsd: Math.max(1000, rv.cashReserveUsd - stolen),
-            hashPowerIndex: Math.max(20, Math.round(rv.hashPowerIndex * 0.94)),
-            disruptedSteps: Math.max(rv.disruptedSteps, 4),
-            hostility: Math.min(100, rv.hostility + 18),
-            lastActionSummary: 'Vault raided, racks hijacked',
-          }
-        : rv
-    ),
-    underground: nextUg,
-    stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
-  };
+  const nextState = applyActionAffinity(
+    {
+      ...prev,
+      cash: prev.cash + stolen,
+      regulatoryScrutiny: Math.min(100, prev.regulatoryScrutiny + 24),
+      mediaCredibility: Math.max(5, prev.mediaCredibility - 8),
+      transactions: [
+        makeTx(prev.stepCount, stolen, `Vault raid proceeds (${rival.name})`),
+        ...(prev.transactions ?? []),
+      ].slice(0, 200),
+      rivals: prev.rivals.map((rv) =>
+        rv.id === rivalId
+          ? {
+              ...rv,
+              cashReserveUsd: Math.max(1000, rv.cashReserveUsd - stolen),
+              hashPowerIndex: Math.max(20, Math.round(rv.hashPowerIndex * 0.94)),
+              disruptedSteps: Math.max(rv.disruptedSteps, 4),
+              hostility: Math.min(100, rv.hostility + 18),
+              lastActionSummary: 'Vault raided, racks hijacked',
+            }
+          : rv
+      ),
+      underground: nextUg,
+      stats: { ...prev.stats, covertOpsCount: prev.stats.covertOpsCount + 1 },
+    },
+    'ug_raid_exec',
+    { UNDERGROUND: 9 },
+    { cooldownWindowSteps: 8, maxInWindow: 1 }
+  );
   return {
     ok: true,
     nextState,

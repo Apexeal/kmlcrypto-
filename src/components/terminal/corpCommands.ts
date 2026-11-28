@@ -375,7 +375,12 @@ export const handleCorpCommand: TerminalCommandHandler = (ctx) => {
       append([{ kind: res.ok ? 'OK' : 'ERR', text: res.summary }]);
       return true;
     }
-    append([{ kind: 'ERR', text: 'Usage: acquire [list | inspect <#> | buy <#> | refresh]' }]);
+    if (arg1 === 'decline' || arg1 === 'pass') {
+      const res = props.onDeclineAcquisitionOffers();
+      append([{ kind: res.ok ? 'OK' : 'ERR', text: res.summary }]);
+      return true;
+    }
+    append([{ kind: 'ERR', text: 'Usage: acquire [list | inspect <#> | buy <#> | decline | refresh]' }]);
     return true;
   }
 
@@ -552,6 +557,12 @@ export const handleCorpCommand: TerminalCommandHandler = (ctx) => {
 
   if (arg1 === 'refresh') {
     const res = props.onRefreshAcquisitionMarket();
+    append([{ kind: res.ok ? 'OK' : 'ERR', text: res.summary }]);
+    return true;
+  }
+
+  if (arg1 === 'decline' || arg1 === 'pass') {
+    const res = props.onDeclineAcquisitionOffers();
     append([{ kind: res.ok ? 'OK' : 'ERR', text: res.summary }]);
     return true;
   }

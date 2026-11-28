@@ -8,6 +8,7 @@ import {
   TransactionEntry,
 } from '../types/game';
 import { formatCoinAmount, formatStepLabel, formatUsd } from '../utils/format';
+import { applyActionAffinity } from './affinity';
 import { getCorporateSynergyEffects } from './corporate';
 
 const STARTER_COINS: CoinSymbol[] = ['BTC', 'LTC', 'DOGE', 'RVN', 'XMR', 'ETH', 'ZEC', 'XCH', 'QBC'];
@@ -109,15 +110,26 @@ export function executeSpotBuy(
     description: `Spot Buy ${formatCoinAmount(coinsBought)} ${coin} @ ${formatUsd(targetCoin.priceUsd)}`,
   };
 
+  const rawNext: GameState = {
+    ...state,
+    cash: state.cash - usdAmount,
+    wallet,
+    walletCostBasis: costBasis,
+    transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
+  };
+  const nextState =
+    usdAmount >= 100
+      ? applyActionAffinity(
+          rawNext,
+          'exchange_spot_trade',
+          { MARKET_INTEL: 2.5 },
+          { cooldownWindowSteps: 4, maxInWindow: 1, trivialDecay: true }
+        )
+      : rawNext;
+
   return {
     ok: true,
-    nextState: {
-      ...state,
-      cash: state.cash - usdAmount,
-      wallet,
-      walletCostBasis: costBasis,
-      transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
-    },
+    nextState,
     summary: `Bought ${formatCoinAmount(coinsBought)} ${coin} for ${formatUsd(usdAmount)} (Fee ${(
       feePct * 100
     ).toFixed(2)}% = ${formatUsd(feeUsd)}).`,
@@ -164,15 +176,26 @@ export function executeSpotSell(
     description: `Spot Sell ${formatCoinAmount(sellQty)} ${coin} @ ${formatUsd(targetCoin.priceUsd)}`,
   };
 
+  const rawNext: GameState = {
+    ...state,
+    cash: state.cash + netUsd,
+    wallet,
+    walletCostBasis: costBasis,
+    transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
+  };
+  const nextState =
+    netUsd >= 100
+      ? applyActionAffinity(
+          rawNext,
+          'exchange_spot_trade',
+          { MARKET_INTEL: 2.5 },
+          { cooldownWindowSteps: 4, maxInWindow: 1, trivialDecay: true }
+        )
+      : rawNext;
+
   return {
     ok: true,
-    nextState: {
-      ...state,
-      cash: state.cash + netUsd,
-      wallet,
-      walletCostBasis: costBasis,
-      transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
-    },
+    nextState,
     summary: `Sold ${formatCoinAmount(sellQty)} ${coin} for +${formatUsd(netUsd)} net (Realized P&L: ${
       realizedPnl >= 0 ? '+' : '-'
     }${formatUsd(Math.abs(realizedPnl))}).`,
@@ -229,14 +252,21 @@ export function placeLimitOrder(
     createdStep: state.stepCount,
   };
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: nextCash,
       wallet,
       limitOrders: [...(state.limitOrders ?? []), order],
     },
+    'exchange_limit_order',
+    { MARKET_INTEL: 3.5 },
+    { cooldownWindowSteps: 4, maxInWindow: 1, trivialDecay: true }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary:
       side === 'BUY'
         ? `Placed LIMIT BUY ${coin} for ${formatUsd(amount)} when spot <= ${formatUsd(targetPriceUsd)} (cash escrowed).`
@@ -315,14 +345,21 @@ export function openShortPosition(
     )})`,
   };
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash - collateralUsd,
       shortPositions: [...(state.shortPositions ?? []), pos],
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
     },
+    'exchange_open_short',
+    { MARKET_INTEL: 4.5 },
+    { cooldownWindowSteps: 4, maxInWindow: 1, trivialDecay: true }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Opened ${coin} SHORT (${formatCoinAmount(coinSize)} ${coin} @ ${formatUsd(
       targetCoin.priceUsd
     )}, collateral ${formatUsd(netMargin)}; auto-liquidates at +85% rally).`,

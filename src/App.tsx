@@ -453,6 +453,7 @@ export default function App() {
                 onInspectAcquisitionTarget={actions.handleInspectAcquisitionTarget}
                 onAcquireTargetCompany={actions.handleAcquireTargetCompany}
                 onRefreshAcquisitionMarket={actions.handleRefreshAcquisitionMarket}
+                onDeclineAcquisitionOffers={actions.handleDeclineAcquisitionOffers}
                 onFundBusinessTurnaround={actions.handleFundBusinessTurnaround}
                 onEstablishCorporateHQ={actions.handleEstablishCorporateHQ}
                 onUpgradeCorporateHQ={actions.handleUpgradeCorporateHQ}
@@ -576,6 +577,7 @@ export default function App() {
           onInspectTarget={actions.handleInspectAcquisitionTarget}
           onAcquireTarget={actions.handleAcquireTargetCompany}
           onRefreshTargets={actions.handleRefreshAcquisitionMarket}
+          onDeclineTargets={actions.handleDeclineAcquisitionOffers}
           onMarkBusinessTutorialSeen={actions.handleMarkBusinessTutorialSeen}
         />
       )}

@@ -15,7 +15,7 @@ import { createNewGameState, getFacility } from './simulation';
 import { buildDefaultFab } from './fab';
 import { launchShellCoin, prepareVaultRaid } from './underground';
 import { buildDefaultConglomerate, grantAllSixBusinessesForScenario } from './conglomerate';
-import { generateAcquisitionBoard } from './acquisitions';
+import { generateAcquisitionBoardWithMode } from './acquisitions';
 import { evaluateGenerationMilestones } from './generations';
 import { buildDefaultWorld, stepSharedWorld } from './world';
 
@@ -352,14 +352,15 @@ export function createScenarioState(id: DevScenarioId): GameState {
         ]),
       };
       const baseCong = buildDefaultConglomerate(gen5State, gen5State.conglomerate);
-      const gen5Board = generateAcquisitionBoard(gen5State, baseCong);
+      const gen5Board = generateAcquisitionBoardWithMode(gen5State, baseCong);
       return {
         ...gen5State,
         conglomerate: {
           ...baseCong,
           acquisitions: {
             ...baseCong.acquisitions,
-            availableTargets: gen5Board,
+            availableTargets: gen5Board.targets,
+            selectionMode: gen5Board.mode,
             lastRefreshStep: gen5State.stepCount,
           },
           generation: evaluateGenerationMilestones(gen5State, baseCong),
@@ -381,14 +382,15 @@ export function createScenarioState(id: DevScenarioId): GameState {
         ]),
       };
       const baseCong = buildDefaultConglomerate(gen6State, gen6State.conglomerate);
-      const gen6Board = generateAcquisitionBoard(gen6State, baseCong);
+      const gen6Board = generateAcquisitionBoardWithMode(gen6State, baseCong);
       return {
         ...gen6State,
         conglomerate: {
           ...baseCong,
           acquisitions: {
             ...baseCong.acquisitions,
-            availableTargets: gen6Board,
+            availableTargets: gen6Board.targets,
+            selectionMode: gen6Board.mode,
             lastRefreshStep: gen6State.stepCount,
           },
           generation: evaluateGenerationMilestones(gen6State, baseCong),
@@ -451,11 +453,16 @@ export function createScenarioState(id: DevScenarioId): GameState {
           },
         },
       };
+      const congGen6Board = generateAcquisitionBoardWithMode(
+        { ...congState, conglomerate: fourActiveCong },
+        fourActiveCong
+      );
       const withBoard = {
         ...fourActiveCong,
         acquisitions: {
           ...fourActiveCong.acquisitions,
-          availableTargets: generateAcquisitionBoard({ ...congState, conglomerate: fourActiveCong }, fourActiveCong),
+          availableTargets: congGen6Board.targets,
+          selectionMode: congGen6Board.mode,
           lastRefreshStep: congState.stepCount,
         },
       };

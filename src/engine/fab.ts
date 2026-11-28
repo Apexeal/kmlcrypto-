@@ -45,6 +45,7 @@ import { isBusinessActive, recordDivisionFinancials } from './conglomerate';
 import { getCorporateSynergyEffects } from './corporate';
 import { getHardwareEngFabEffects } from './hardwareEng';
 import { getManufacturingFabEffects } from './manufacturing';
+import { applyActionAffinity } from './affinity';
 
 const LINE_COSTS = [18000, 42000, 110000, 240000, 480000];
 
@@ -972,9 +973,8 @@ export function buildFabLine(state: GameState): {
       ? recordDivisionFinancials(state.conglomerate, 'MANUFACTURING', { expenseUsd: cost })
       : state.conglomerate;
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash - cost,
       fab: { ...fab, linesCount: nextLines },
@@ -986,6 +986,14 @@ export function buildFabLine(state: GameState): {
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
       news: [news, ...state.news].slice(0, 60),
     },
+    `fab_line_build_${nextLines}`,
+    { MANUFACTURING: 10 },
+    { oneTime: true }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Commissioned Fab Line #${nextLines} for ${formatUsd(
       cost
     )} (${nextLines}x parallel manufacturing speed).`,
@@ -2064,9 +2072,8 @@ export function designCustomComponentBlueprint(
       : state.conglomerate;
 
   const profileSpec = DESIGN_PROFILE_SPECS[preview.designProfile];
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash - preview.nreCostUsd,
       fab: {
@@ -2081,6 +2088,14 @@ export function designCustomComponentBlueprint(
       },
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
     },
+    'fab_design_blueprint',
+    { HARDWARE_ENG: 8, MANUFACTURING: 2 },
+    { cooldownWindowSteps: 2, maxInWindow: 2 }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Taped out ${input.partCategory.toUpperCase()} "${cleanName}" rev 1 [${profileSpec.label} · Grade ${preview.qualityGrade} · Mfg ${preview.manufacturabilityPct}%] (${formatCustomComponentSummaryLine(
       preview.spec
     )}) for ${formatUsd(preview.nreCostUsd)} NRE. Unit: ${formatUsd(
@@ -2271,9 +2286,8 @@ export function reviseBlueprint(
       ? recordDivisionFinancials(state.conglomerate, 'HARDWARE_ENG', { expenseUsd: revFee })
       : state.conglomerate;
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash - revFee,
       fab: {
@@ -2293,6 +2307,14 @@ export function reviseBlueprint(
       },
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
     },
+    `fab_revise_${existing.id}`,
+    { HARDWARE_ENG: 4 },
+    { cooldownWindowSteps: 3, maxInWindow: 1, trivialDecay: true }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Revised "${existing.name}" to Rev ${nextRev} for ${formatUsd(revFee)}! (${formatCustomComponentSummaryLine(
       updatedSpec
     )} · Mfg ${preview.manufacturabilityPct}%).`,
@@ -2446,9 +2468,8 @@ export function runPrototypeTest(
       ? recordDivisionFinancials(state.conglomerate, 'HARDWARE_ENG', { expenseUsd: testCost })
       : state.conglomerate;
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash - testCost,
       fab: {
@@ -2468,6 +2489,14 @@ export function runPrototypeTest(
       },
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
     },
+    `fab_prototype_${bp.id}_r${bp.revisionNumber ?? 1}`,
+    { HARDWARE_ENG: status === 'PASSED' ? 8 : 5 },
+    { oneTime: true }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Prototype Test #${report.runsCount} for "${bp.name}" [${status} · Score ${validatedScore}/100]: Voltage stab ${report.voltageStabilityPct}%, Thermal margin +${report.thermalMarginC}°C, Batch yield +${yieldBonusPct}%, Defect reduction -${defectReductionPct}%${
       flaws.length > 0 ? `. Flaws: ${flaws.join('; ')}` : '.'
     }`,
@@ -2568,9 +2597,8 @@ export function queueFabProduction(
       ? recordDivisionFinancials(state.conglomerate, 'MANUFACTURING', { expenseUsd: totalCost })
       : state.conglomerate;
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash - totalCost,
       fab: {
@@ -2585,6 +2613,14 @@ export function queueFabProduction(
       },
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
     },
+    'fab_queue_batch',
+    { MANUFACTURING: 6 },
+    { cooldownWindowSteps: 2, maxInWindow: 2 }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Queued ${batchId} (${cleanQty}x "${bp.name}" rev ${bp.revisionNumber ?? 1}) for ${formatUsd(
       totalCost
     )} (~${Math.ceil(batchSteps / fab.linesCount)} steps at ${
@@ -3109,9 +3145,8 @@ export function deployCustomInventoryToRig(
       )
     : fab.serialRegistry;
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       rigs: nextRigs,
       fab: {
@@ -3126,6 +3161,14 @@ export function deployCustomInventoryToRig(
         ),
       },
     },
+    'fab_deploy_custom_part',
+    { HARDWARE_ENG: 4, MANUFACTURING: 2.5 },
+    { cooldownWindowSteps: 2, maxInWindow: 2, trivialDecay: true }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Installed custom ${item.processNode} ${cat.toUpperCase()} "${item.name}"${
       serialAllocated ? ` [${serialAllocated}]` : ''
     } (${formatCustomComponentSummaryLine(spec)}) into ${rig.name}.${warningNote}`,
@@ -3436,9 +3479,8 @@ export function sellCustomAsicsWholesale(
       ? recordDivisionFinancials(state.conglomerate, 'MANUFACTURING', { revenueUsd: revenue })
       : state.conglomerate;
 
-  return {
-    ok: true,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash + revenue,
       fab: {
@@ -3456,6 +3498,14 @@ export function sellCustomAsicsWholesale(
       ...(nextCong ? { conglomerate: nextCong } : {}),
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
     },
+    'fab_sell_wholesale',
+    { MANUFACTURING: 5.5 },
+    { cooldownWindowSteps: 3, maxInWindow: 1 }
+  );
+
+  return {
+    ok: true,
+    nextState,
     summary: `Exported ${sellQty}x "${item.name}" wholesale for +${formatUsd(revenue)}!`,
   };
 }

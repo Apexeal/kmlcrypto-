@@ -99,6 +99,12 @@ export function buildDefaultBusinessDivision(
 }
 
 function buildDefaultAcquisitions(seed?: Partial<AcquisitionState>): AcquisitionState {
+  const selectionMode =
+    seed?.selectionMode === 'AFFINITY' ||
+    seed?.selectionMode === 'TIE_ROTATION' ||
+    seed?.selectionMode === 'NEUTRAL'
+      ? seed.selectionMode
+      : undefined;
   return {
     expansionOpportunityUnlocked: Boolean(seed?.expansionOpportunityUnlocked),
     expansionOfferStep:
@@ -114,6 +120,11 @@ function buildDefaultAcquisitions(seed?: Partial<AcquisitionState>): Acquisition
       typeof seed?.lastRefreshStep === 'number' && Number.isFinite(seed.lastRefreshStep)
         ? seed.lastRefreshStep
         : 0,
+    ...(selectionMode ? { selectionMode } : {}),
+    declinedUntilStep:
+      typeof seed?.declinedUntilStep === 'number' && Number.isFinite(seed.declinedUntilStep)
+        ? seed.declinedUntilStep
+        : null,
   };
 }
 

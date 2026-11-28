@@ -201,6 +201,7 @@ export interface TextGameTerminalProps {
   onInspectAcquisitionTarget: (targetQuery: string) => { ok: boolean; summary: string };
   onAcquireTargetCompany: (targetQuery: string) => { ok: boolean; summary: string };
   onRefreshAcquisitionMarket: () => { ok: boolean; summary: string };
+  onDeclineAcquisitionOffers: () => { ok: boolean; summary: string };
   onFundBusinessTurnaround: (businessQuery: string) => { ok: boolean; summary: string };
   onEstablishCorporateHQ: (companyName?: string) => { ok: boolean; summary: string };
   onUpgradeCorporateHQ: () => { ok: boolean; summary: string };

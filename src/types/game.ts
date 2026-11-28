@@ -1501,11 +1501,21 @@ export interface BusinessDivisionState {
   ledger: BusinessDivisionLedger;
 }
 
+export interface AffinityActionHistoryEntry {
+  lastStep: number;
+  windowCount: number;
+  totalCount: number;
+}
+
 export interface IndustryAffinityProfile {
   scores: Record<BusinessId, number>;
   signalCounts: Record<BusinessId, number>;
   lastUpdatedStep: number;
   dominantBusinessId: BusinessId;
+  actionScores?: Record<BusinessId, number>;
+  passiveScores?: Record<BusinessId, number>;
+  passiveSignalCounts?: Record<BusinessId, number>;
+  actionHistory?: Record<string, AffinityActionHistoryEntry>;
 }
 
 export interface AcquisitionTarget {
@@ -1522,6 +1532,7 @@ export interface AcquisitionTarget {
   affinityMatchPct: number;
   inspected: boolean;
   expiresAtStep: number;
+  isNeutralOffer?: boolean;
 }
 
 export interface AcquisitionState {
@@ -1530,6 +1541,8 @@ export interface AcquisitionState {
   availableTargets: AcquisitionTarget[];
   completedCount: number;
   lastRefreshStep: number;
+  selectionMode?: 'AFFINITY' | 'TIE_ROTATION' | 'NEUTRAL';
+  declinedUntilStep?: number | null;
 }
 
 export type SynergyPolicyId =

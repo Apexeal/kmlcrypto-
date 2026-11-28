@@ -2,6 +2,7 @@ import { FACILITY_TIERS, RIVAL_TEMPLATES } from '../data/catalog';
 import { CoinSymbol, GameState, MarketRegime, RivalProject, RivalStrategy, RivalSyndicate } from '../types/game';
 import { formatUsd } from '../utils/format';
 import { createSeededRng } from '../utils/rng';
+import { applyActionAffinity } from './affinity';
 
 export function getRivalStrategyLabel(strategy: RivalStrategy): string {
   switch (strategy) {
@@ -342,16 +343,21 @@ export function investigateRivalSyndicate(
     i === rivalIdx ? { ...r, intelRevealedUntilStep: revealUntil } : r
   );
 
-  const nextState: GameState = {
-    ...state,
-    cash: state.cash - cost,
-    researchPoints: state.researchPoints + 4,
-    rivals: nextRivals,
-    currentCycleStats: {
-      ...state.currentCycleStats,
-      otherSpendUsd: state.currentCycleStats.otherSpendUsd + cost,
+  const nextState = applyActionAffinity(
+    {
+      ...state,
+      cash: state.cash - cost,
+      researchPoints: state.researchPoints + 4,
+      rivals: nextRivals,
+      currentCycleStats: {
+        ...state.currentCycleStats,
+        otherSpendUsd: state.currentCycleStats.otherSpendUsd + cost,
+      },
     },
-  };
+    `rival_investigate_${rival.id}`,
+    { MARKET_INTEL: 3.5 },
+    { cooldownWindowSteps: 10, trivialDecay: true }
+  );
 
   const summary = [
     `Recon opened for ${formatUsd(cost)} · +4 RP`,

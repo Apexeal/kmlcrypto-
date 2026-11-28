@@ -186,11 +186,17 @@ import {
   getRigGeneration,
 } from './usedMarket';
 import {
+  applyActionAffinity,
   BUSINESS_CATALOG,
   BUSINESS_ORDER,
   computeStepBehavioralSignals,
+  evaluateAcquisitionPreference,
   getRankedAffinityBusinesses,
+  MIN_MEANINGFUL_AFFINITY_SCORE,
+  PASSIVE_CATEGORY_CAP,
   recordAffinitySignals,
+  recordMeaningfulActionAffinity,
+  recordStepPassiveAffinity,
 } from './affinity';
 import {
   areAllSixBusinessesOwned,
@@ -210,9 +216,11 @@ import {
 } from './generations';
 import {
   acquireTargetCompany,
+  declineAcquisitionOffers,
   formatAcquisitionsReport,
   formatCorporateStatusReport,
   fundBusinessTurnaround,
+  generateAcquisitionBoard,
   inspectAcquisitionTarget,
   isAcquisitionUnlocked,
   refreshAcquisitionMarket,
@@ -369,11 +377,13 @@ export {
   stripCustomAsicFromRig,
   stripCustomPartFromRig,
   areAllSixBusinessesOwned,
+  applyActionAffinity,
   buildDefaultConglomerate,
   BUSINESS_CATALOG,
   BUSINESS_ORDER,
   canStartResearchNode,
   computeCurrentGeneration,
+  evaluateAcquisitionPreference,
   evaluateGenerationMilestones,
   getOwnedBusinessIds,
   getRankedAffinityBusinesses,
@@ -381,12 +391,18 @@ export {
   isBusinessActive,
   isBusinessOwned,
   isGen7ResearchNode,
+  MIN_MEANINGFUL_AFFINITY_SCORE,
+  PASSIVE_CATEGORY_CAP,
   recordAffinitySignals,
   recordDivisionFinancials,
+  recordMeaningfulActionAffinity,
+  recordStepPassiveAffinity,
   acquireTargetCompany,
+  declineAcquisitionOffers,
   formatAcquisitionsReport,
   formatCorporateStatusReport,
   fundBusinessTurnaround,
+  generateAcquisitionBoard,
   inspectAcquisitionTarget,
   isAcquisitionUnlocked,
   refreshAcquisitionMarket,
@@ -2195,6 +2211,38 @@ export function resolvePendingEvent(
   ].slice(0, 60);
   next.transactions = next.transactions.slice(0, 200);
 
+  if (next.conglomerate) {
+    if (res === 'raid_bribe' || res === 'grid_siphon' || res === 'rival_ddos' || res === 'mkt_wash') {
+      next = applyActionAffinity(
+        next,
+        `event_${res}`,
+        { UNDERGROUND: 5 },
+        { cooldownWindowSteps: 4, trivialDecay: true }
+      );
+    } else if (res === 'ops_maint_pass' || res === 'hw_comp_fix' || res === 'hw_fix') {
+      next = applyActionAffinity(
+        next,
+        'event_maint_repair',
+        { MANUFACTURING: 3.5, MINING: 2 },
+        { cooldownWindowSteps: 4, trivialDecay: true }
+      );
+    } else if (res === 'ind_etf_data') {
+      next = applyActionAffinity(
+        next,
+        'event_ind_etf_data',
+        { MARKET_INTEL: 4.5 },
+        { cooldownWindowSteps: 4, trivialDecay: true }
+      );
+    } else if (res === 'fac_retrofit' || res === 'ops_rd_sprint') {
+      next = applyActionAffinity(
+        next,
+        `event_${res}`,
+        { MINING: 3 },
+        { cooldownWindowSteps: 4, trivialDecay: true }
+      );
+    }
+  }
+
   return { nextState: next, ok: true, summary, milestoneHit, alertHit };
 }
 
@@ -2440,6 +2488,7 @@ export function advanceOneStep(prev: GameState): StepAdvanceResult {
   let nextActiveResearchId = prev.activeResearchId;
   let nextActiveProgress = prev.activeResearchProgress;
   const nextUnlocked = [...prev.unlockedResearch];
+  let completedResearchNodeId: string | null = null;
 
   if (nextActiveResearchId) {
     const node = RESEARCH_NODES.find((n) => n.id === nextActiveResearchId);
@@ -2448,6 +2497,7 @@ export function advanceOneStep(prev: GameState): StepAdvanceResult {
       nextRp -= rpSpend;
       nextActiveProgress += rpSpend;
       if (nextActiveProgress >= node.costRp) {
+        completedResearchNodeId = node.id;
         nextUnlocked.push(node.id);
         nextActiveResearchId = null;
         nextActiveProgress = 0;
@@ -3392,9 +3442,48 @@ export function advanceOneStep(prev: GameState): StepAdvanceResult {
     setStepSnapshot: true,
   });
   const affinityDeltas = computeStepBehavioralSignals(prev, nextState);
+  let nextAffinity = recordStepPassiveAffinity(nextConglomerate.affinity, affinityDeltas, nextStep);
+  if (completedResearchNodeId) {
+    const rdDeltas =
+      completedResearchNodeId === 'res_wafer_lithography' || completedResearchNodeId === 'res_silicon_fab'
+        ? { MANUFACTURING: 6, HARDWARE_ENG: 4 }
+        : completedResearchNodeId === 'res_quant_forecasting' || completedResearchNodeId === 'res_quant_desk'
+        ? { MARKET_INTEL: 7 }
+        : completedResearchNodeId === 'res_enterprise_sla'
+        ? { MINING_SERVICES: 7 }
+        : { MINING: 4 };
+    nextAffinity = recordMeaningfulActionAffinity(
+      nextAffinity,
+      `rd_complete_${completedResearchNodeId}`,
+      rdDeltas,
+      nextStep,
+      { oneTime: true }
+    );
+  }
+  if (nextStats.contractsCompleted > prev.stats.contractsCompleted) {
+    nextAffinity = recordMeaningfulActionAffinity(
+      nextAffinity,
+      'contract_completed',
+      { MINING_SERVICES: 9, MINING: 2 },
+      nextStep,
+      { cooldownWindowSteps: 1 }
+    );
+  }
+  if (
+    (fabStep.nextFab.batchRecords?.length ?? 0) > (prev.fab?.batchRecords?.length ?? 0) ||
+    fabStep.nextFab.totalUnitsManufactured > (prev.fab?.totalUnitsManufactured ?? 0)
+  ) {
+    nextAffinity = recordMeaningfulActionAffinity(
+      nextAffinity,
+      'fab_batch_complete',
+      { MANUFACTURING: 8 },
+      nextStep,
+      { cooldownWindowSteps: 1 }
+    );
+  }
   nextConglomerate = {
     ...nextConglomerate,
-    affinity: recordAffinitySignals(nextConglomerate.affinity, affinityDeltas, nextStep),
+    affinity: nextAffinity,
   };
   nextConglomerate = {
     ...nextConglomerate,

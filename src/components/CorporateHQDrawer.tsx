@@ -40,6 +40,7 @@ interface CorporateHQDrawerProps {
   onInspectTarget: (targetId: string) => { ok: boolean; summary: string };
   onAcquireTarget: (targetId: string) => { ok: boolean; summary: string };
   onRefreshTargets: () => { ok: boolean; summary: string };
+  onDeclineTargets: () => { ok: boolean; summary: string };
   onMarkBusinessTutorialSeen: (businessId: BusinessId) => void;
 }
 
@@ -65,6 +66,7 @@ export const CorporateHQDrawer: React.FC<CorporateHQDrawerProps> = ({
   onInspectTarget,
   onAcquireTarget,
   onRefreshTargets,
+  onDeclineTargets,
   onMarkBusinessTutorialSeen,
 }) => {
   const [tab, setTab] = useState<DrawerTab>('OVERVIEW');
@@ -459,17 +461,31 @@ export const CorporateHQDrawer: React.FC<CorporateHQDrawerProps> = ({
                 <div className="text-xs text-green-300/80">
                   {allSixOwned
                     ? 'All six industry businesses are consolidated under your corporate umbrella.'
-                    : 'Distressed acquisition targets aligned with your operational history.'}
+                    : cong.acquisitions.availableTargets.length > 0 &&
+                        cong.acquisitions.availableTargets.every((t) => t.isNeutralOffer)
+                      ? 'Neutral open-market M&A board — pick an industry or decline without specialization lock-in.'
+                      : 'Distressed acquisition targets aligned with your operational history.'}
                 </div>
                 {!allSixOwned && (
-                  <button
-                    type="button"
-                    onClick={() => applyAction(onRefreshTargets())}
-                    className="px-3 py-1.5 rounded-lg bg-[#051409] hover:bg-green-950 border border-green-500/30 text-xs font-medium text-green-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Refresh Board</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {cong.acquisitions.availableTargets.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => applyAction(onDeclineTargets())}
+                        className="px-3 py-1.5 rounded-lg bg-[#051409] hover:bg-rose-950/60 border border-rose-500/30 text-xs font-medium text-rose-200 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        Decline Offers
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => applyAction(onRefreshTargets())}
+                      className="px-3 py-1.5 rounded-lg bg-[#051409] hover:bg-green-950 border border-green-500/30 text-xs font-medium text-green-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Refresh Board</span>
+                    </button>
+                  </div>
                 )}
               </div>
 

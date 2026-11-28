@@ -10,6 +10,7 @@ import {
   TransactionEntry,
 } from '../types/game';
 import { formatStepLabel, formatUsd } from '../utils/format';
+import { applyActionAffinity } from './affinity';
 import { getEffectivePartBundle, getRigChassisIssue } from './usedMarket';
 
 export interface CreatePlayerCoinInput {
@@ -155,10 +156,8 @@ export function createPlayerCoin(
     category: 'MILESTONE',
   };
 
-  return {
-    ok: true,
-    symbol: sym,
-    nextState: {
+  const nextState = applyActionAffinity(
+    {
       ...state,
       cash: state.cash - liquidity,
       mediaCredibility: Math.min(100, state.mediaCredibility + 4),
@@ -181,6 +180,15 @@ export function createPlayerCoin(
       transactions: [tx, ...(state.transactions ?? [])].slice(0, 200),
       news: [news, ...state.news].slice(0, 60),
     },
+    `coin_launch_${sym}`,
+    { MARKET_INTEL: 9 },
+    { oneTime: true }
+  );
+
+  return {
+    ok: true,
+    symbol: sym,
+    nextState,
     summary: `Launched ${name} (${sym}) on ${input.algorithm} @ ${formatUsd(startPriceUsd)} with ${formatUsd(
       liquidity
     )} pool (Adoption ${initialAdoption}/100, Dev Fee ${creatorFeePct}%).`,

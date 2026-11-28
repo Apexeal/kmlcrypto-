@@ -12,7 +12,7 @@ import { createSeededRng } from '../utils/rng';
 import {
   BUSINESS_CATALOG,
   BUSINESS_ORDER,
-  getRankedAffinityBusinesses,
+  evaluateAcquisitionPreference,
 } from './affinity';
 import {
   areAllSixBusinessesOwned,
@@ -145,7 +145,8 @@ function buildTargetForBusiness(
   affinityMatchPct: number,
   stepCount: number,
   runSeed: string,
-  boardIdx: number
+  boardIdx: number,
+  isNeutralOffer = false
 ): AcquisitionTarget {
   const profile = DISTRESS_PROFILES[businessId];
   const rng = createSeededRng(`${runSeed}|acq_target|${stepCount}|${businessId}|${boardIdx}`);
@@ -154,8 +155,10 @@ function buildTargetForBusiness(
   const existingAssetSummary = profile.assets[Math.floor(rng() * profile.assets.length)];
 
   const jitter = 0.9 + rng() * 0.2;
-  // Strong affinity yields up to an 18% strategic synergy discount on equity purchase.
-  const affinityDiscount = Math.min(0.18, (affinityMatchPct / 100) * 0.24);
+  // Strong affinity yields up to an 18% strategic synergy discount on equity purchase; neutral offers keep standard distressed pricing.
+  const affinityDiscount = isNeutralOffer
+    ? 0
+    : Math.min(0.18, (affinityMatchPct / 100) * 0.24);
   const purchasePriceUsd = Math.round(profile.baseEquityUsd * jitter * (1 - affinityDiscount) / 500) * 500;
   const assumedDebtUsd = Math.round(profile.baseDebtUsd * (0.9 + rng() * 0.2) / 500) * 500;
   const turnaroundCostUsd = Math.round(profile.baseTurnaroundUsd * (0.95 + rng() * 0.1) / 500) * 500;
@@ -171,9 +174,66 @@ function buildTargetForBusiness(
     recoverySteps: profile.recoverySteps,
     existingStaffCount: profile.staffCount,
     existingAssetSummary,
-    affinityMatchPct,
+    affinityMatchPct: isNeutralOffer ? 0 : affinityMatchPct,
     inspected: false,
     expiresAtStep: stepCount + REFRESH_INTERVAL_STEPS,
+    ...(isNeutralOffer ? { isNeutralOffer: true } : {}),
+  };
+}
+
+export function generateAcquisitionBoardWithMode(
+  state: GameState,
+  congInput?: ConglomerateState,
+  stepOverride?: number
+): {
+  targets: AcquisitionTarget[];
+  mode: 'AFFINITY' | 'TIE_ROTATION' | 'NEUTRAL';
+} {
+  const step = stepOverride ?? state.stepCount;
+  const cong = congInput ?? buildDefaultConglomerate(state, state.conglomerate);
+  const owned = getOwnedBusinessIds({ conglomerate: cong });
+  const pref = evaluateAcquisitionPreference(cong.affinity, {
+    excludeIds: [...owned, 'MINING'],
+    runSeed: state.runSeed,
+    step,
+  });
+
+  const eligible = pref.orderedCandidates.filter(
+    (entry): entry is { businessId: Exclude<BusinessId, 'MINING'>; score: number; sharePct: number } =>
+      entry.businessId !== 'MINING'
+  );
+
+  if (eligible.length === 0) {
+    return { targets: [], mode: pref.mode };
+  }
+
+  if (pref.mode === 'NEUTRAL') {
+    // Neutral multi-industry offer: present distressed companies across all unowned industries fairly without specialization lock-in.
+    return {
+      mode: 'NEUTRAL',
+      targets: eligible.map((entry, idx) =>
+        buildTargetForBusiness(entry.businessId, 0, step, state.runSeed, idx + 1, true)
+      ),
+    };
+  }
+
+  // Meaningful preference or rotated tie: place top candidate at #1 and deterministically offer up to 2 diverse alternatives.
+  const picked: typeof eligible = [eligible[0]];
+  if (eligible.length > 1) {
+    const rng = createSeededRng(`${state.runSeed}|acq_board|${step}`);
+    const rest = eligible.slice(1);
+    for (let i = rest.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      [rest[i], rest[j]] = [rest[j], rest[i]];
+    }
+    picked.push(...rest.slice(0, 2));
+  }
+
+  return {
+    mode: pref.mode,
+    targets: picked.map((entry, idx) =>
+      buildTargetForBusiness(entry.businessId, entry.sharePct, step, state.runSeed, idx + 1, false)
+    ),
   };
 }
 
@@ -182,33 +242,7 @@ export function generateAcquisitionBoard(
   congInput?: ConglomerateState,
   stepOverride?: number
 ): AcquisitionTarget[] {
-  const step = stepOverride ?? state.stepCount;
-  const cong = congInput ?? buildDefaultConglomerate(state, state.conglomerate);
-  const owned = getOwnedBusinessIds({ conglomerate: cong });
-  const ranked = getRankedAffinityBusinesses(cong.affinity, {
-    excludeIds: owned,
-  }).filter((entry): entry is { businessId: Exclude<BusinessId, 'MINING'>; score: number; sharePct: number } =>
-    entry.businessId !== 'MINING'
-  );
-
-  if (ranked.length === 0) return [];
-
-  // Always prioritize the highest-affinity unowned business at #1, then include up to 2 distressed alternatives.
-  const picked: typeof ranked = [ranked[0]];
-  if (ranked.length > 1) {
-    const rng = createSeededRng(`${state.runSeed}|acq_board|${step}`);
-    const rest = ranked.slice(1);
-    // Deterministic shuffle of remaining unowned businesses after first expansion offer.
-    for (let i = rest.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(rng() * (i + 1));
-      [rest[i], rest[j]] = [rest[j], rest[i]];
-    }
-    picked.push(...rest.slice(0, 2));
-  }
-
-  return picked.map((entry, idx) =>
-    buildTargetForBusiness(entry.businessId, entry.sharePct, step, state.runSeed, idx + 1)
-  );
+  return generateAcquisitionBoardWithMode(state, congInput, stepOverride).targets;
 }
 
 export function resolveAcquisitionTarget(
@@ -279,12 +313,15 @@ export function inspectAcquisitionTarget(
   }
   let cong = buildDefaultConglomerate(state, state.conglomerate);
   if (cong.acquisitions.availableTargets.length === 0 && !areAllSixBusinessesOwned(state)) {
+    const generated = generateAcquisitionBoardWithMode(state, cong);
     cong = {
       ...cong,
       acquisitions: {
         ...cong.acquisitions,
         expansionOpportunityUnlocked: true,
-        availableTargets: generateAcquisitionBoard(state, cong),
+        availableTargets: generated.targets,
+        selectionMode: generated.mode,
+        declinedUntilStep: null,
         lastRefreshStep: state.stepCount,
       },
     };
@@ -322,6 +359,54 @@ export function inspectAcquisitionTarget(
   };
 }
 
+export function declineAcquisitionOffers(state: GameState): {
+  ok: boolean;
+  nextState: GameState;
+  summary: string;
+} {
+  if (!isAcquisitionUnlocked(state)) {
+    return {
+      ok: false,
+      nextState: state,
+      summary: 'Corporate Acquisitions unlock at Generation 5 scale.',
+    };
+  }
+  if (areAllSixBusinessesOwned(state)) {
+    return {
+      ok: false,
+      nextState: state,
+      summary: 'All six conglomerate businesses are already owned.',
+    };
+  }
+  const cong = buildDefaultConglomerate(state, state.conglomerate);
+  if (cong.acquisitions.availableTargets.length === 0) {
+    return {
+      ok: false,
+      nextState: state,
+      summary: 'No active acquisition offers to decline. Run "acquire refresh" to scout new targets anytime.',
+    };
+  }
+
+  const nextOfferStep = state.stepCount + REFRESH_INTERVAL_STEPS;
+  const nextState: GameState = {
+    ...state,
+    conglomerate: {
+      ...cong,
+      acquisitions: {
+        ...cong.acquisitions,
+        availableTargets: [],
+        declinedUntilStep: nextOfferStep,
+      },
+    },
+  };
+
+  return {
+    ok: true,
+    nextState,
+    summary: `Declined current M&A offers without specialization lock-in. New offers return at Step ${nextOfferStep} (or run "acquire refresh" anytime).`,
+  };
+}
+
 export function refreshAcquisitionMarket(state: GameState): {
   ok: boolean;
   nextState: GameState;
@@ -343,7 +428,7 @@ export function refreshAcquisitionMarket(state: GameState): {
   }
 
   const cong = buildDefaultConglomerate(state, state.conglomerate);
-  const nextTargets = generateAcquisitionBoard(state, cong, state.stepCount);
+  const generated = generateAcquisitionBoardWithMode(state, cong, state.stepCount);
   const nextState: GameState = {
     ...state,
     conglomerate: {
@@ -351,7 +436,9 @@ export function refreshAcquisitionMarket(state: GameState): {
       acquisitions: {
         ...cong.acquisitions,
         expansionOpportunityUnlocked: true,
-        availableTargets: nextTargets,
+        availableTargets: generated.targets,
+        selectionMode: generated.mode,
+        declinedUntilStep: null,
         lastRefreshStep: state.stepCount,
       },
     },
@@ -359,7 +446,7 @@ export function refreshAcquisitionMarket(state: GameState): {
   return {
     ok: true,
     nextState,
-    summary: `Refreshed distressed M&A board (${nextTargets.length} candidate${nextTargets.length === 1 ? '' : 's'} listed).`,
+    summary: `Refreshed distressed M&A board (${generated.targets.length} candidate${generated.targets.length === 1 ? '' : 's'} listed${generated.mode === 'NEUTRAL' ? ' · Neutral Open Market' : ''}).`,
   };
 }
 
@@ -377,12 +464,15 @@ export function acquireTargetCompany(
 
   let cong = buildDefaultConglomerate(state, state.conglomerate);
   if (cong.acquisitions.availableTargets.length === 0 && !areAllSixBusinessesOwned(state)) {
+    const generated = generateAcquisitionBoardWithMode(state, cong);
     cong = {
       ...cong,
       acquisitions: {
         ...cong.acquisitions,
         expansionOpportunityUnlocked: true,
-        availableTargets: generateAcquisitionBoard(state, cong),
+        availableTargets: generated.targets,
+        selectionMode: generated.mode,
+        declinedUntilStep: null,
         lastRefreshStep: state.stepCount,
       },
     };
@@ -508,11 +598,14 @@ export function acquireTargetCompany(
     conglomerate: nextCong,
   };
   if (nextCong.acquisitions.availableTargets.length === 0 && !areAllSixBusinessesOwned(tempStateForGen)) {
+    const generated = generateAcquisitionBoardWithMode(tempStateForGen, nextCong);
     nextCong = {
       ...nextCong,
       acquisitions: {
         ...nextCong.acquisitions,
-        availableTargets: generateAcquisitionBoard(tempStateForGen, nextCong),
+        availableTargets: generated.targets,
+        selectionMode: generated.mode,
+        declinedUntilStep: null,
         lastRefreshStep: state.stepCount,
       },
     };
@@ -680,7 +773,8 @@ export function stepAcquisitionsAndRecoveries(
       Boolean(state.isSandbox || state.devUnlockAll));
 
   if (shouldUnlockExpansion) {
-    const initialTargets = generateAcquisitionBoard(state, cong, nextStep);
+    const generated = generateAcquisitionBoardWithMode(state, cong, nextStep);
+    const initialTargets = generated.targets;
     cong = {
       ...cong,
       acquisitions: {
@@ -688,6 +782,8 @@ export function stepAcquisitionsAndRecoveries(
         expansionOpportunityUnlocked: true,
         expansionOfferStep: cong.acquisitions.expansionOfferStep ?? nextStep,
         availableTargets: initialTargets,
+        selectionMode: generated.mode,
+        declinedUntilStep: null,
         lastRefreshStep: nextStep,
       },
     };
@@ -695,12 +791,16 @@ export function stepAcquisitionsAndRecoveries(
     if (cong.generation.gen5ExpansionTriggered && !state.isSandbox) {
       milestoneHit = true;
       const lead = initialTargets[0];
+      const isNeutralBoard =
+        generated.mode === 'NEUTRAL' || initialTargets.every((t) => Boolean(t.isNeutralOffer));
       news.push({
         id: `news_gen5_expansion_${nextStep}`,
         step: nextStep,
         stepLabel,
         title: 'Gen-5 Corporate Expansion Opportunity Unlocked!',
-        detail: lead
+        detail: isNeutralBoard
+          ? `Multiple distressed firms across industries (${initialTargets.map((t) => BUSINESS_CATALOG[t.businessId].shortName).join(', ')}) are open for buyout. Run "acquire" to choose your path or decline.`
+          : lead
           ? `Your operational track record drew distressed M&A attention — "${lead.companyName}" (${BUSINESS_CATALOG[lead.businessId].shortName}) is seeking a buyer. Run "acquire" to review.`
           : 'Run "acquire" to inspect bankrupt crypto-industry companies available for buyout.',
         category: 'MILESTONE',
@@ -746,15 +846,25 @@ export function stepAcquisitionsAndRecoveries(
   }
 
   // 3. Auto-refresh expired distressed market listings every REFRESH_INTERVAL_STEPS if unowned remain
+  //    Respect declinedUntilStep cooldown so declining offers keeps the board clear until the cooldown elapses.
   if (cong.acquisitions.expansionOpportunityUnlocked && !areAllSixBusinessesOwned({ conglomerate: cong })) {
     const expired = cong.acquisitions.availableTargets.some((t) => nextStep >= t.expiresAtStep);
-    if (cong.acquisitions.availableTargets.length === 0 || expired) {
-      const refreshed = generateAcquisitionBoard(state, cong, nextStep);
+    const declineCooldownElapsed =
+      cong.acquisitions.declinedUntilStep === null ||
+      cong.acquisitions.declinedUntilStep === undefined ||
+      nextStep >= cong.acquisitions.declinedUntilStep;
+    const needsReplenish =
+      (cong.acquisitions.availableTargets.length === 0 && declineCooldownElapsed) || expired;
+
+    if (needsReplenish) {
+      const refreshed = generateAcquisitionBoardWithMode(state, cong, nextStep);
       cong = {
         ...cong,
         acquisitions: {
           ...cong.acquisitions,
-          availableTargets: refreshed,
+          availableTargets: refreshed.targets,
+          selectionMode: refreshed.mode,
+          declinedUntilStep: null,
           lastRefreshStep: nextStep,
         },
       };
@@ -768,11 +878,14 @@ export function formatTargetDueDiligence(target: AcquisitionTarget, state: GameS
   const meta = BUSINESS_CATALOG[target.businessId];
   const closingCost = target.purchasePriceUsd + target.assumedDebtUsd;
   const canAfford = state.cash >= closingCost;
+  const fitSummary = target.isNeutralOffer
+    ? `Neutral open-market opportunity (${meta.sector})`
+    : `${target.affinityMatchPct >= 25 ? 'Strong operational alignment' : 'Cross-sector expansion'} (${meta.sector})`;
 
   return [
     `  DUE DILIGENCE DOSSIER — ${target.companyName} [${meta.code} · ${meta.name}]`,
     `    Distress Cause  : ${target.distressReason}`,
-    `    Strategic Fit   : ${target.affinityMatchPct >= 25 ? 'Strong operational alignment' : 'Cross-sector expansion'} (${meta.sector})`,
+    `    Strategic Fit   : ${fitSummary}`,
     `    Equity Buyout   : ${formatUsd(target.purchasePriceUsd)}`,
     `    Assumed Debt    : ${formatUsd(target.assumedDebtUsd)}`,
     `    Total Closing   : ${formatUsd(closingCost)} (${canAfford ? 'AFFORDABLE' : `SHORT ${formatUsd(closingCost - state.cash)}`})`,
@@ -796,16 +909,24 @@ export function formatAcquisitionsReport(state: GameState): string {
 
   const cong = buildDefaultConglomerate(state, state.conglomerate);
   const owned = getOwnedBusinessIds(state);
+  const isNeutralActive =
+    cong.acquisitions.availableTargets.length > 0 &&
+    cong.acquisitions.availableTargets.every((t) => Boolean(t.isNeutralOffer));
   const targets =
     cong.acquisitions.availableTargets.length > 0
       ? cong.acquisitions.availableTargets
+      : cong.acquisitions.declinedUntilStep && state.stepCount < cong.acquisitions.declinedUntilStep
+      ? []
       : generateAcquisitionBoard(state, cong);
 
   const lines: string[] = [
     `  DISTRESSED ACQUISITION MARKET (${owned.length}/6 Businesses Owned · Completed M&A: ${cong.acquisitions.completedCount})`,
     `  Cash Available: ${formatUsd(state.cash)}`,
-    '',
   ];
+  if (isNeutralActive) {
+    lines.push('  Market Posture: Neutral Open Market — multi-industry opportunities with no specialization lock-in.');
+  }
+  lines.push('');
 
   if (areAllSixBusinessesOwned(state)) {
     lines.push('  All six cryptocurrency-industry businesses are owned by your conglomerate!');
@@ -814,13 +935,17 @@ export function formatAcquisitionsReport(state: GameState): string {
   }
 
   if (targets.length === 0) {
-    lines.push('  (No active acquisition candidates on the market. Run "acquire refresh".)');
+    const waitNote =
+      cong.acquisitions.declinedUntilStep && state.stepCount < cong.acquisitions.declinedUntilStep
+        ? ` Current offers declined until Step ${cong.acquisitions.declinedUntilStep}.`
+        : '';
+    lines.push(`  (No active acquisition candidates on the market.${waitNote} Run "acquire refresh" to scout new deals.)`);
   } else {
     targets.forEach((t, idx) => {
       const meta = BUSINESS_CATALOG[t.businessId];
       const closingCost = t.purchasePriceUsd + t.assumedDebtUsd;
       const inspTag = t.inspected ? '[INSPECTED]' : '[UNINSPECTED]';
-      const leadTag = idx === 0 ? ' · ★ STRATEGIC FIT' : '';
+      const leadTag = idx === 0 && !t.isNeutralOffer ? ' · ★ STRATEGIC FIT' : '';
       lines.push(
         `  #${idx + 1} [${meta.code}] ${t.companyName} (${meta.shortName}) ${inspTag}${leadTag}`
       );
@@ -830,7 +955,7 @@ export function formatAcquisitionsReport(state: GameState): string {
       lines.push(`     Summary     : ${t.distressReason}`);
     });
     lines.push('');
-    lines.push('  COMMANDS: "acquire inspect <#>" | "acquire buy <#>" | "acquire refresh"');
+    lines.push('  COMMANDS: "acquire inspect <#>" | "acquire buy <#>" | "acquire decline" | "acquire refresh"');
   }
 
   return lines.join('\n');
