@@ -804,8 +804,23 @@ export function computeRigTelemetry(
   const effRoomId = resolveRigRoomId(rig, rooms, 0);
   const roomFx = getRoomCoolingAndThermalEffect(effRoomId, rooms, coolingUnits, activeRigCount);
 
+  const isImmersion =
+    cooling.id === 'cool_immersion' ||
+    cooling.id === 'cool_cryo_phase' ||
+    cooling.id === 'cool_two_phase_immersion' ||
+    cooling.id === 'cool_ai_thermal_fabric' ||
+    cooling.id === 'cool_quantum_dilution' ||
+    Boolean(cooling.isImmersion);
+
   const gpuWatts = gpus.reduce((s, g) => s + g.watts, 0);
-  const gpuHeat = gpus.reduce((s, g) => s + g.heatC, 0);
+  const gpuHeatRaw = gpus.reduce((s, g) => s + g.heatC, 0);
+  const gpuCount = gpus.length;
+  // Multi-GPU rigs distribute thermal density across separate PCIe risers / fluid baths
+  // rather than concentrating linear card heat onto a single junction.
+  const gpuHeat =
+    gpuCount <= 1
+      ? gpuHeatRaw
+      : (gpuHeatRaw / gpuCount) * (1 + (gpuCount - 1) * (isImmersion ? 0.30 : 0.40));
   const effComputeWatts = rig.customAsicSpec ? rig.customAsicSpec.watts : compute.watts;
   const effComputeHeatC = rig.customAsicSpec ? rig.customAsicSpec.heatC : compute.heatC;
   const effComputeNoise = rig.customAsicSpec ? Math.max(24, compute.noiseDba) : compute.noiseDba;
@@ -825,13 +840,6 @@ export function computeRigTelemetry(
   const wallWatts = Math.round(rawWatts / psu.efficiency);
   const isUnderpowered = rawWatts > psu.maxWatts;
 
-  const isImmersion =
-    cooling.id === 'cool_immersion' ||
-    cooling.id === 'cool_cryo_phase' ||
-    cooling.id === 'cool_two_phase_immersion' ||
-    cooling.id === 'cool_ai_thermal_fabric' ||
-    cooling.id === 'cool_quantum_dilution' ||
-    Boolean(cooling.isImmersion);
   const gpuNoise =
     gpus.length > 0 ? Math.max(...gpus.map((g) => g.noiseDba)) + gpus.length * 1.8 : 0;
   const ventBaffle = (facilityUpgrades?.ventilation_ducts ?? 0) * 3;
@@ -1000,11 +1008,14 @@ export function getAutoSellMultiplier(
 
 const MINING_PAYOUT_CURVES: Partial<Record<MiningAlgorithm, readonly (readonly [number, number])[]>> = {
   // Each band applies its exponent only to hashrate above the previous band's upper ratio.
-  SHA256: [[2e4, 0.125], [2.2e5, 0.94], [7.5e5, 0.26], [2e9, 0.055], [2e11, 0.38], [Infinity, 0.5]],
-  SCRYPT: [[96, 0.26], [1.6e6, 0.125], [1.5e7, 0.55], [Infinity, 0.7]],
-  RANDOMX: [[18, 0.32], [135, 0.44], [Infinity, 0.65]],
-  ETHASH: [[5, 0.54], [32, 0.60], [Infinity, 0.85]],
-  POST: [[4, 0.62], [16, 0.75], [Infinity, 0.90]],
+  SHA256: [[2e4, 0.125], [2.2e5, 0.94], [7.5e5, 0.26], [2e9, 0.055], [2e10, 0.38], [2e11, 0.92], [2e12, 1.15], [Infinity, 1.25]],
+  SCRYPT: [[96, 0.26], [1.6e6, 0.125], [3.5e6, 0.72], [Infinity, 1.38]],
+  RANDOMX: [[18, 0.32], [80, 0.65], [200, 1.68], [Infinity, 1.55]],
+  ETHASH: [[5, 0.54], [20, 0.95], [65, 1.72], [Infinity, 1.45]],
+  KAWPOW: [[14, 0.62], [20, 1.72], [110, 1.75], [Infinity, 1.45]],
+  EQUIHASH: [[35, 0.65], [48, 1.85], [220, 1.35], [Infinity, 1.18]],
+  POST: [[4, 0.58], [7, 1.55], [Infinity, 1.55]],
+  QHASH: [[24, 0.64], [Infinity, 0.55]],
 };
 
 export function computeStepCoinOutput(
@@ -1034,7 +1045,7 @@ export function computeStepCoinOutput(
 
   const diffFactor = 1 / Math.max(0.5, coin.networkDifficulty ?? 1);
   const halvingScale = coin.blockRewardScale ?? 1;
-  const marketPayout = coin.symbol === 'XCH' ? 0.45 : coin.symbol === 'ETH' ? 0.72 : 1;
+  const marketPayout = coin.symbol === 'XCH' ? 0.34 : coin.symbol === 'ETH' ? 0.72 : 1;
   const rawCoins = coin.baseStepCoins * scale * efficiencyFactor * diffFactor * halvingScale * marketPayout;
 
   if (deterministicEstimate) {
@@ -3620,6 +3631,12 @@ export function advanceOneStep(prev: GameState): StepAdvanceResult {
     nextState = { ...nextState, pendingEvent: eventTriggered };
   }
 
+  const recovery = applyBankruptcyRecovery(nextState);
+  if (recovery.recovered) {
+    nextState = recovery.nextState;
+    alertHit = true;
+  }
+
   return {
     nextState,
     milestoneHit,
@@ -3631,3 +3648,186 @@ export function advanceOneStep(prev: GameState): StepAdvanceResult {
     eventTriggered,
   };
 }
+
+export const STARTER_RECOVERY_THRESHOLD_USD = 360;
+
+function computeLiquidWalletUsd(state: Pick<GameState, 'wallet' | 'coins'>): number {
+  let total = 0;
+  const wallet = state.wallet ?? {};
+  for (const sym of Object.keys(wallet) as CoinSymbol[]) {
+    const qty = wallet[sym] ?? 0;
+    const price = state.coins[sym]?.priceUsd ?? 0;
+    if (qty > 0 && price > 0) {
+      total += qty * price;
+    }
+  }
+  return total;
+}
+
+function isRigOperableNow(rig: MiningRig): boolean {
+  if (rig.status === 'FAILED' || (rig.healthPct ?? 100) <= 20) return false;
+  const comp = ensureRigComponentHealth(rig);
+  const minComp = Math.min(
+    comp.chassis,
+    comp.compute,
+    comp.storage,
+    comp.psu,
+    comp.cooling,
+    ...(comp.gpus.length > 0 ? comp.gpus : [100])
+  );
+  return minComp > 20;
+}
+
+export function isPlayerBankruptcySoftlocked(state: GameState): boolean {
+  const walletUsd = computeLiquidWalletUsd(state);
+  const liquidUsd = Math.max(0, state.cash) + walletUsd;
+  if (liquidUsd >= STARTER_RECOVERY_THRESHOLD_USD) {
+    return false;
+  }
+  const activeOperable = state.rigs.some(isRigOperableNow);
+  if (activeOperable) return false;
+  const backupOperable = (state.backupRigs ?? []).some(isRigOperableNow);
+  if (backupOperable) return false;
+
+  const canAffordAnyRepair = [...state.rigs, ...(state.backupRigs ?? [])].some(
+    (rig) => state.cash >= getRigRepairCost(rig, state)
+  );
+  if (canAffordAnyRepair) return false;
+
+  const canSalvageStarter =
+    [...state.rigs, ...(state.backupRigs ?? [])].some(
+      (rig) => state.cash + calculateRigResaleValue(rig, state) >= STARTER_RECOVERY_THRESHOLD_USD
+    );
+  if (state.rigs.length === 0 && (state.backupRigs ?? []).length === 0) {
+    return true;
+  }
+  return !canSalvageStarter;
+}
+
+export function applyBankruptcyRecovery(
+  state: GameState,
+  manualTrigger = false
+): { nextState: GameState; recovered: boolean; summary: string } {
+  const walletUsd = computeLiquidWalletUsd(state);
+  const hasAnyOperable =
+    state.rigs.some(isRigOperableNow) || (state.backupRigs ?? []).some(isRigOperableNow);
+  const canAffordAnyRepair = [...state.rigs, ...(state.backupRigs ?? [])].some(
+    (rig) => state.cash >= getRigRepairCost(rig, state)
+  );
+
+  const shouldRecover = manualTrigger
+    ? !hasAnyOperable && !canAffordAnyRepair && Math.max(0, state.cash) + walletUsd < STARTER_RECOVERY_THRESHOLD_USD
+    : isPlayerBankruptcySoftlocked(state);
+
+  if (!shouldRecover) {
+    return {
+      nextState: state,
+      recovered: false,
+      summary: 'Operations are not softlocked — you still have working hardware, repair funds, or starter liquidity.',
+    };
+  }
+
+  const fac = getFacility(state.facilityId);
+  const slot = findOpenGridSlot(fac, state.rigs, state.coolingUnits ?? []);
+  const stepLabel = formatStepLabel(state.stepCount);
+  const nextCash = Math.max(120, Math.round(state.cash));
+  const reliefGrantUsd = Math.max(0, nextCash - state.cash);
+
+  let nextRigs = [...state.rigs];
+  let actionText = '';
+
+  const maxRigs = getEffectiveFacilityMaxRigs(state);
+  if (nextRigs.length < maxRigs) {
+    const starterPreset = RIG_PRESETS[0];
+    const rescueRig: MiningRig = {
+      id: `rig_rescue_${state.stepCount}_${Math.floor(Math.random() * 1e5)}`,
+      name: 'Refurbished Rescue Tower',
+      chassisId: starterPreset.config.chassisId,
+      computeId: starterPreset.config.computeId,
+      gpuIds: [...starterPreset.config.gpuIds],
+      storageId: starterPreset.config.storageId,
+      psuId: starterPreset.config.psuId,
+      coolingId: starterPreset.config.coolingId,
+      osId: starterPreset.config.osId,
+      targetCoin: 'BTC',
+      overclockPct: 100,
+      poolMode: 'PPS',
+      payoutMode: 'AUTOSELL',
+      firmwareProfile: 'BALANCED',
+      pasteStepsRemaining: 12,
+      soloBlocksWon: 0,
+      lastStepBlockHit: false,
+      illicitMod: null,
+      enabled: true,
+      gridX: slot.gridX,
+      gridY: slot.gridY,
+      temperatureC: fac.ambientTempC + 20,
+      healthPct: 80,
+      componentHealth: createInitialComponentHealth(0, 80),
+      conditionTier: 'REFURBISHED',
+      ageSteps: 0,
+      failureCount: 0,
+      purchasePriceUsd: 260,
+      status: 'MINING',
+      lastStepCoins: 0,
+      lastStepUsd: 0,
+      totalMinedCoins: 0,
+      totalEarnedUsd: 0,
+      createdStep: state.stepCount,
+    };
+    nextRigs = [...nextRigs, rescueRig];
+    actionText = `Deployed a refurbished rescue BTC miner${reliefGrantUsd > 0 ? ` and restructured debt (+${formatUsd(reliefGrantUsd)} grant to ${formatUsd(nextCash)})` : ''}.`;
+  } else {
+    // Facility slots full of failed rigs: emergency patch Rig #1 back into service at 75% health
+    const patchedHealth = createInitialComponentHealth(nextRigs[0]?.gpuIds.length ?? 0, 75);
+    nextRigs = nextRigs.map((rig, idx) =>
+      idx === 0
+        ? {
+            ...rig,
+            enabled: true,
+            status: 'MINING',
+            healthPct: 75,
+            componentHealth: patchedHealth,
+            temperatureC: fac.ambientTempC + 20,
+          }
+        : rig
+    );
+    actionText = `Emergency field crew patched ${nextRigs[0]?.name ?? 'Rig #1'} to 75% health${reliefGrantUsd > 0 ? ` and cleared deficit to ${formatUsd(nextCash)}` : ''}.`;
+  }
+
+  const newsEntry = {
+    id: `news_rescue_${state.stepCount}_${nextRigs.length}`,
+    step: state.stepCount,
+    stepLabel,
+    title: 'Emergency Hardware Recovery Grant',
+    detail: actionText,
+    category: 'MILESTONE' as const,
+  };
+  const txEntries: TransactionEntry[] = [
+    ...(reliefGrantUsd > 0
+      ? [
+          {
+            id: `tx_rescue_${state.stepCount}`,
+            step: state.stepCount,
+            stepLabel,
+            category: 'MILESTONE' as TransactionCategory,
+            amountUsd: reliefGrantUsd,
+            description: 'Emergency insolvency restructuring & hardware grant',
+          },
+        ]
+      : []),
+  ];
+
+  return {
+    nextState: {
+      ...state,
+      cash: nextCash,
+      rigs: nextRigs,
+      news: [newsEntry, ...(state.news ?? [])].slice(0, 60),
+      transactions: [...txEntries, ...(state.transactions ?? [])].slice(0, 200),
+    },
+    recovered: true,
+    summary: `Emergency Hardware Recovery active: ${actionText}`,
+  };
+}
+

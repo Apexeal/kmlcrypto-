@@ -522,13 +522,15 @@ export const EducationLanding: React.FC<EducationLandingProps> = ({ onOpenPortal
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => scrollTo('quiz')}
-            className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            Take Concept Quiz
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => scrollTo('quiz')}
+              className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              Concept Quiz
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1341,20 +1343,15 @@ export const EducationLanding: React.FC<EducationLandingProps> = ({ onOpenPortal
       <footer className="border-t border-slate-200 bg-white mt-12 px-6 py-6">
         <div className="max-w-[1200px] mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
           <span>OpenCourse Computing Commons · Hardware &amp; Distributed Systems Curriculum</span>
-          <span>Module 4 Study Guide</span>
+          <button
+            type="button"
+            onClick={onOpenPortal}
+            className="text-xs font-mono text-slate-400 hover:text-slate-600 transition-colors whitespace-nowrap shrink-0"
+          >
+            v2.4
+          </button>
         </div>
       </footer>
-
-      {/* Nondescript Corner Entry Button leading to the Matrix Title Menu & Game */}
-      <button
-        type="button"
-        onClick={onOpenPortal}
-        title="System Console"
-        aria-label="Open system console"
-        className="fixed bottom-4 right-4 z-30 px-3 py-2 min-h-[40px] rounded-md bg-white/95 hover:bg-slate-100 border border-slate-200 text-slate-400 hover:text-slate-700 font-mono text-[11px] tracking-tight shadow-xs transition-colors whitespace-nowrap shrink-0"
-      >
-        Sys · v2.4
-      </button>
     </div>
   );
 };

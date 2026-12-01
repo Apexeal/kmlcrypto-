@@ -35,6 +35,7 @@ import { formatUsd } from '../utils/format';
 import { generateRandomSeed } from '../utils/rng';
 import { MatrixRainCanvas } from './MatrixRainCanvas';
 import { CareerPresetEditor } from './CareerPresetEditor';
+import { ApexealLogoMark } from './ApexealSplash';
 
 interface TitleMenuProps {
   hasSavedGame: boolean;
@@ -841,11 +842,23 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
             <button
               type="button"
               onClick={onReturnToStudy}
-              className="text-xs text-green-400/60 hover:text-green-300 underline-offset-4 hover:underline transition-colors text-left"
+              className="text-xs text-green-400/70 hover:text-green-300 underline-offset-4 hover:underline transition-colors text-left"
             >
-              Return to Study Portal
+              Open Hardware &amp; Systems Study Guide
             </button>
           )}
+        </div>
+
+        <div className="pt-3 border-t border-green-500/15 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <ApexealLogoMark sizeClass="w-8" />
+            <span className="text-[11px] text-green-200/70 font-medium truncate">
+              Developed by Apexeal Studios
+            </span>
+          </div>
+          <span className="text-[11px] text-green-300/65 tracking-wide whitespace-nowrap shrink-0">
+            Beyond Beginnings
+          </span>
         </div>
       </aside>
     </div>

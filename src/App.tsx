@@ -1,6 +1,11 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { MARKET_REGIME_SPECS } from './data/catalog';
 import { getUnlockedSystems } from './data/onboarding';
+import {
+  getManualStepBudget,
+  getManualStepWaitSeconds,
+  MANUAL_STEP_CAPACITY,
+} from './engine/manualSteps';
 import {
   getEffectiveFacilityPowerCapKw,
   getFacilityTotals,
@@ -19,9 +24,13 @@ import { CorporateHQDrawer } from './components/CorporateHQDrawer';
 import { TextGameTerminal } from './components/TextGameTerminal';
 import { MatrixRainCanvas } from './components/MatrixRainCanvas';
 import { SideTelemetryPanels } from './components/SideTelemetryPanels';
+import { ApexealSplash } from './components/ApexealSplash';
 
 export default function App() {
   const [hqDrawerOpen, setHqDrawerOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const handleSplashComplete = useCallback(() => setShowSplash(false), []);
   const actions = useGameActions();
   const {
     state,
@@ -46,6 +55,12 @@ export default function App() {
     triggerTerminalCommand,
   } = actions;
 
+  useEffect(() => {
+    if (!state || state.mode !== 'PLAYING' || state.isSandbox) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [state?.mode, state?.isSandbox]);
+
   if (showEduLanding && (!state || state.mode === 'TITLE_MENU')) {
     return (
       <EducationLanding
@@ -65,27 +80,30 @@ export default function App() {
       ? `${formatStepLabel(sandboxSnapshot.stepCount)} · ${formatUsd(sandboxSnapshot.cash, true)}`
       : undefined;
     return (
-      <TitleMenu
-        hasSavedGame={Boolean(careerSnapshot)}
-        savedSummary={careerSummary}
-        hasSavedSandbox={Boolean(sandboxSnapshot)}
-        sandboxSummary={sandboxSummary}
-        onStartNew={actions.handleStartNew}
-        onStartFromPreset={actions.handleStartFromPreset}
-        onResume={() => actions.handleResume(false)}
-        onResumeSandbox={() => actions.handleResume(true)}
-        onExportSave={actions.handleExportSave}
-        onImportSave={actions.handleImportSaveJson}
-        onBackupSave={(sandbox) =>
-          actions.handleBackupSave((sandbox ? sandboxSnapshot : careerSnapshot) ?? undefined)
-        }
-        onRestoreBackup={actions.handleRestoreBackup}
-        onResetSave={actions.handleResetSave}
-        onReturnToStudy={() => {
-          soundFx.playClick();
-          setShowEduLanding(true);
-        }}
-      />
+      <>
+        {showSplash && <ApexealSplash onComplete={handleSplashComplete} />}
+        <TitleMenu
+          hasSavedGame={Boolean(careerSnapshot)}
+          savedSummary={careerSummary}
+          hasSavedSandbox={Boolean(sandboxSnapshot)}
+          sandboxSummary={sandboxSummary}
+          onStartNew={actions.handleStartNew}
+          onStartFromPreset={actions.handleStartFromPreset}
+          onResume={() => actions.handleResume(false)}
+          onResumeSandbox={() => actions.handleResume(true)}
+          onExportSave={actions.handleExportSave}
+          onImportSave={actions.handleImportSaveJson}
+          onBackupSave={(sandbox) =>
+            actions.handleBackupSave((sandbox ? sandboxSnapshot : careerSnapshot) ?? undefined)
+          }
+          onRestoreBackup={actions.handleRestoreBackup}
+          onResetSave={actions.handleResetSave}
+          onReturnToStudy={() => {
+            soundFx.playClick();
+            setShowEduLanding(true);
+          }}
+        />
+      </>
     );
   }
 
@@ -94,6 +112,13 @@ export default function App() {
   const stepRev = state.rigs.reduce((s, r) => s + r.lastStepUsd, 0);
   const stepsUntilBill = getStepsUntilNextBill(state.stepCount);
   const regimeSpec = MARKET_REGIME_SPECS[state.marketRegime];
+  const manualBudget = state.isSandbox
+    ? null
+    : getManualStepBudget(state.manualStepBudget, nowMs);
+  const manualWaitSec =
+    manualBudget && manualBudget.available < MANUAL_STEP_CAPACITY
+      ? getManualStepWaitSeconds(manualBudget.refillStartedAt, nowMs)
+      : null;
 
   const unlockedSystems = getUnlockedSystems(state);
   const ownedBusinessCount = getOwnedBusinessIds(state).length;
@@ -206,33 +231,79 @@ export default function App() {
             <div className="flex items-center gap-1 p-1 rounded-lg bg-[#030D06] border border-green-500/25">
               <button
                 type="button"
+                disabled={manualBudget !== null && manualBudget.available <= 0}
+                title={
+                  manualBudget !== null && manualBudget.available <= 0
+                    ? `Manual step budget empty. Next step refills in ${manualWaitSec ?? 30}s.`
+                    : 'Advance 1 simulation step'
+                }
                 onClick={() => triggerTerminalCommand('step 1')}
-                className="px-3 py-1 rounded-md text-xs font-mono font-bold bg-green-500 hover:bg-green-400 text-[#020804] inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                className={`px-3 py-1 rounded-md text-xs font-mono font-bold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                  manualBudget !== null && manualBudget.available <= 0
+                    ? 'bg-green-950/60 text-green-500/50 cursor-not-allowed'
+                    : 'bg-green-500 hover:bg-green-400 text-[#020804]'
+                }`}
               >
                 <SkipForward className="w-3.5 h-3.5" />
                 <span>+1 Step</span>
               </button>
               <button
                 type="button"
+                disabled={manualBudget !== null && manualBudget.available <= 0}
+                title={
+                  manualBudget !== null
+                    ? `Advance up to ${manualBudget.available} available manual step(s) (Career limit: ${MANUAL_STEP_CAPACITY})`
+                    : 'Advance 5 steps'
+                }
                 onClick={() => triggerTerminalCommand('step 5')}
-                className="px-2.5 py-1 rounded-md text-xs font-mono font-medium text-green-300 hover:text-green-100 hover:bg-green-950/60 transition-colors whitespace-nowrap shrink-0"
+                className={`px-2.5 py-1 rounded-md text-xs font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  manualBudget !== null && manualBudget.available <= 0
+                    ? 'text-green-600/40 cursor-not-allowed'
+                    : 'text-green-300 hover:text-green-100 hover:bg-green-950/60'
+                }`}
               >
                 +5
               </button>
-              <button
-                type="button"
-                onClick={() => triggerTerminalCommand('step 10')}
-                className="px-2.5 py-1 rounded-md text-xs font-mono font-medium text-green-300 hover:text-green-100 hover:bg-green-950/60 transition-colors whitespace-nowrap shrink-0"
-              >
-                +10
-              </button>
-              <button
-                type="button"
-                onClick={() => triggerTerminalCommand('step 30')}
-                className="px-2.5 py-1 rounded-md text-xs font-mono font-medium text-green-300 hover:text-green-100 hover:bg-green-950/60 transition-colors whitespace-nowrap shrink-0"
-              >
-                +30
-              </button>
+              {state.isSandbox ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => triggerTerminalCommand('step 10')}
+                    className="px-2.5 py-1 rounded-md text-xs font-mono font-medium text-green-300 hover:text-green-100 hover:bg-green-950/60 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    +10
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerTerminalCommand('step 30')}
+                    className="px-2.5 py-1 rounded-md text-xs font-mono font-medium text-green-300 hover:text-green-100 hover:bg-green-950/60 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    +30
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    title={`Career mode caps manual step bursts at ${MANUAL_STEP_CAPACITY} (+1 refills every 30s). Use +10/+30 in Sandbox or rely on Auto-Stepping.`}
+                    className="px-2 py-1 rounded-md text-xs font-mono text-green-600/45 cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    +10 (Sandbox)
+                  </button>
+                  {manualBudget && (
+                    <span
+                      title="Manual Career step budget refills +1 step every 30 seconds"
+                      className={`px-2 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                        manualBudget.available === 0 ? 'text-amber-300' : 'text-green-300/75'
+                      }`}
+                    >
+                      {manualBudget.available}/{MANUAL_STEP_CAPACITY}
+                      {manualWaitSec !== null ? ` (${manualWaitSec}s)` : ''}
+                    </span>
+                  )}
+                </>
+              )}
             </div>
 
             <button
@@ -375,6 +446,7 @@ export default function App() {
                 onRetireRig={actions.handleRetireRig}
                 onDeployBackupRig={actions.handleDeployBackupRig}
                 onSellBackupRig={actions.handleSellBackupRig}
+                onEmergencyRescue={actions.handleEmergencyRescue}
                 onBuyUsedListing={actions.handleBuyUsedListing}
                 onRefreshUsedMarket={actions.handleRefreshUsedMarket}
                 onRenameRig={actions.handleRenameRig}

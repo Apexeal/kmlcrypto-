@@ -67,6 +67,7 @@ export interface TextGameTerminalProps {
   onRetireRig: (rigIndex: number) => { ok: boolean; summary: string };
   onDeployBackupRig: (backupIdx: number) => { ok: boolean; summary: string };
   onSellBackupRig: (backupIdx: number) => { ok: boolean; summary: string };
+  onEmergencyRescue?: () => { ok: boolean; summary: string };
   onBuyUsedListing: (listingId: string, customName?: string) => { ok: boolean; summary: string };
   onRefreshUsedMarket: () => { ok: boolean; summary: string };
   onRenameRig: (rigId: string, name: string) => void;

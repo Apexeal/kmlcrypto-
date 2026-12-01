@@ -30,7 +30,6 @@ import {
   SEASON_LENGTH_STEPS,
 } from '../engine/leaderboard';
 import { formatWorldReport } from '../engine/world';
-import { MANUAL_STEP_CAPACITY, MANUAL_STEP_REFILL_SECONDS } from '../engine/manualSteps';
 import { getRigChassisIssue } from '../engine/usedMarket';
 import {
   BILLING_CYCLE_STEPS,
@@ -153,6 +152,7 @@ import { handleFabCommand } from './terminal/fabCommands';
 import { handleOnboardingAndCodexCommand } from './terminal/onboardingAndCodexCommands';
 import { handleOpsAndBlackMarketCommand } from './terminal/opsAndBlackMarketCommands';
 import { handleRigCommand } from './terminal/rigCommands';
+import { buildTerminalHelpReport, suggestTerminalCommands } from './terminal/commandHelp';
 import {
   LogLine,
   padLeft,
@@ -228,6 +228,9 @@ interface CoinCreateWizardState {
 
 const TOP_COMMANDS = [
   'help',
+  'rescue',
+  'about',
+  'credits',
   'codex',
   'wiki',
   'objectives',
@@ -3137,68 +3140,33 @@ export const TextGameTerminal: React.FC<TextGameTerminalProps> = (allProps) => {
     };
 
     if (cmd === 'help' || cmd === '?') {
-      const onboardingMode = getEffectiveOnboardingMode(state);
-      const gatedCommands: Array<[GuidedSystemId, string]> = [
-        ['contracts', 'contracts'], ['staff', 'staff/hire'], ['rivals', 'rivals'], ['pr', 'pr'],
-        ['coinUnlocks', 'unlock'], ['exchange', 'exchange (new positions)'], ['ops', 'ops/blackmarket'],
-        ['coins', 'coin create'], ['fab', 'fab'], ['gen7', 'Gen-7 design'],
-      ];
-      const lockedUpcoming = gatedCommands.filter(([system]) => !unlockedSys[system]);
-
+      const report = buildTerminalHelpReport(state, arg1);
       append([
-        { kind: 'HEAD', text: `COMMAND REFERENCE MANUAL (${onboardingMode} MODE)` },
+        { kind: 'HEAD', text: report.heading },
+        { kind: 'PRE', text: report.body },
+      ]);
+      return;
+    }
+
+    if (cmd === 'rescue') {
+      if (!allProps.onEmergencyRescue) {
+        append([{ kind: 'ERR', text: 'Emergency recovery is unavailable in this view.' }]);
+        return;
+      }
+      const res = allProps.onEmergencyRescue();
+      append([{ kind: res.ok ? 'OK' : 'TEXT', text: res.summary }]);
+      return;
+    }
+
+    if (cmd === 'about' || cmd === 'credits') {
+      append([
+        { kind: 'HEAD', text: 'HASHRATE · CRYPTO MINING TYCOON SIMULATOR' },
         {
           kind: 'PRE',
           text: [
-            `  STEPS, ONBOARDING & PROGRESSION`,
-            `    status | look                     Facility grid, power contract & fleet`,
-            `    guide [complete|pause|pace|revisit] Guided checklist gating & stage progression`,
-            `    objectives | goals                Early-game guided goals & bonus Cash/RP rewards`,
-            `    codex [cat|topic] | wiki [topic]  Permanent in-terminal mechanics encyclopedia`,
-            `    tutorial [list|<topic>|restart]   Interactive & replayable topic tutorials`,
-            `    mode <guided|veteran>             Switch between gradual unlocks or full access`,
-            `    step [n] | pause | resume | auto  Advance steps or toggle auto-stepping`,
-            `    Career manual steps: up to ${MANUAL_STEP_CAPACITY} available, with 1 restored every ${MANUAL_STEP_REFILL_SECONDS}s.`,
-            `    speed [<5..300>|2x|clock <1..24>]   Real seconds per step & in-game hours per step`,
-            `    event | decide <1|2|3>            View active event or lock in choice`,
-            `    stats | valuation | history | milestones | achievements | challenges | save`,
-            `    leaderboard | season              Seasonal standings vs rivals & hall of fame`,
-            `  HARDWARE, USED MARKET & FOUNDRY`,
-            `    build rig | presets | build preset <#>    Assemble custom rig (unlocked parts + Fab stock)`,
-            `    usedmarket | used [buy <#>|refresh]       Browse/buy factory, refurb, used & damaged rigs`,
-            `    tinker [<#>] [<slot> <part#>]             Swap rig parts (60% trade-in credit)`,
-            `    overclock [<#|all>] <80..150>             Adjust clock multiplier (power/heat trade-off)`,
-            `    rigs | inspect <#>                        Fleet roster, component health & serial genealogy`,
-            `    benchmark <rig#> [stock] | commission <rig#> <efficiency|output|quiet> [stock]`,
-            `    rig <#|all> <on|off|oc N|coin X|pool|profile|payout <hold|sell>> | rig <#> clone [qty]`,
-            `    repair [<#>|all] [<part> [slot#]] | repaste [<#>|all]`,
-            `    retire <#> | backup [deploy <#>] [sell <#>] | rename <#> <name> | sell <#>`,
-            `    fab [line build|design|drafts|proto <#>|revise <#>|compare <a> <b>|produce <#> <qty>|batch|serial|history|deploy|strip|sell]`,
-            `  POWER, COOLING, ROOMS, FACILITIES & STAFF`,
-            `    power [contract <1..4> | upgrade <1..6>]  Manage power contracts & electrical grid`,
-            `    cool [compare | add <type> [room <#>] | room <#> <room#> | toggle <#> | sell <#>]`,
-            `    rooms | room [<#> | expand] | floorplan   ASCII room blueprint & wing expansion`,
-            `    rig <#> room <#> | move <#> <room#>       Move rig into a cooler or baffled room`,
-            `    facilities | facility <rent|buy|preview> <1..6> | facility <upgrade|expand>`,
-            `    staff | hire <tech|elec|mgr|eng|res|pr|analyst> | train <#> | fire <#> | shift | priority`,
-            `    research [done | start <#>] | world | blockchain | ledger`,
-            `  MARKET, COINS, EXCHANGE, CONTRACTS, RIVALS & OPS`,
-            `    coins | coin <list|create|info <SYM>|unlock <SYM>>   Coins & legitimate custom coin launcher`,
-            `    market | forecast [COIN] | unlock <COIN> | chart <COIN|portfolio|cash|profit|hashrate|power>`,
-            `    wallet | exchange [buy|sell|limit|cancel|short|close]   Treasury wallet & spot/margin desk`,
-            `    contracts | contract <accept <1..4>|abandon>   Reputation-gated enterprise contracts`,
-            `    rivals [markets [COIN] | compare | log <#> | investigate <#> | intel <#>]`,
-            `    pr | pr launch <1..5> <COIN>              Legal PR campaigns`,
-            `    corp [ledger|upgrade|synergies] | hq [establish|upgrade|synergy] | acquire [inspect|buy|refresh] | intel | eng | mfg | services | ug`,
-            `    ops [siphon|botnet|wash|pump|coin dev/seed/launch|shill|rug|raid prep/exec|audit|comply|settle|launder|bribe]`,
-            `    blackmarket                               Smuggled rigs & illicit BIOS/ROM mods`,
-            ...(lockedUpcoming.length > 0
-              ? [
-                  '',
-                  `  LOCKED IN GUIDED MODE: ${lockedUpcoming.map(([, command]) => command).join(', ')}`,
-                  `  ${unlockedSys.unlockNotes[lockedUpcoming[0][0]]}. See "guide" for later milestones.`,
-                ]
-              : []),
+            '  Title:       HASHRATE (Expansion 2.0)',
+            '  Developer:   Apexeal Studios — Beyond Beginnings',
+            '  Experience:  Terminal-first hardware, power, thermal & crypto market simulation.',
           ].join('\n'),
         },
       ]);
@@ -5028,7 +4996,16 @@ export const TextGameTerminal: React.FC<TextGameTerminalProps> = (allProps) => {
       return;
     }
 
-    append([{ kind: 'ERR', text: `Unknown command "${cmd}". Type "help" for full command list.` }]);
+    const hints = suggestTerminalCommands(cmd);
+    append([
+      {
+        kind: 'ERR',
+        text:
+          hints.length > 0
+            ? `Unknown command "${cmd}". Did you mean: ${hints.map((h) => `"${h}"`).join(', ')}? (Type "help" for commands.)`
+            : `Unknown command "${cmd}". Type "help" for quick commands or "help all" for the full manual.`,
+      },
+    ]);
   };
 
   const contextualChips = state.pendingEvent

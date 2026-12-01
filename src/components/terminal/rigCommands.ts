@@ -686,12 +686,23 @@ export const handleRigCommand: TerminalCommandHandler = (ctx) => {
       append([{ kind: 'ERR', text: `Usage: ${cmd} <rig#>` }]);
       return true;
     }
+    const willEmptyBelowStarter =
+      state.rigs.length === 1 && (state.backupRigs ?? []).length === 0;
     const refund = props.onSalvageRig(target.id);
+    const needRescueNote = willEmptyBelowStarter && state.cash + refund < 360;
     append([
       {
         kind: 'OK',
         text: `Sold/salvaged ${target.name} for ${formatUsd(refund)} (condition & market adjusted).`,
       },
+      ...(needRescueNote
+        ? [
+            {
+              kind: 'WARN' as const,
+              text: 'Emergency Hardware Recovery Grant activated: a refurbished rescue BTC tower was deployed so you are not stranded.',
+            },
+          ]
+        : []),
     ]);
     return true;
   }

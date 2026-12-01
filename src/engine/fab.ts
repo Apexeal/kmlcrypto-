@@ -1159,10 +1159,15 @@ export function previewCustomComponentDesign(
   blueprintIdPreview = 'bp_preview'
 ): CustomBlueprintPreviewResult {
   const { partCategory, architecture, processNode, focus } = input;
-  const spec = NODE_SPECS[processNode] ?? NODE_SPECS['7nm'];
+  const rawNode = String(processNode ?? '').trim();
+  const validNode = Object.hasOwn(NODE_SPECS, rawNode) && Object.hasOwn(NODE_GENERATION, rawNode);
+  const resolvedNode = (validNode ? rawNode : '7nm') as ChipProcessNode;
+  const spec = NODE_SPECS[resolvedNode];
   const subSpec =
     FAB_SUBFEATURES.find((f) => f.id === (input.subFeature ?? 'STD')) ?? FAB_SUBFEATURES[0];
-  const profile = input.profile ?? 'BALANCED';
+  const rawProfile = input.profile ?? 'BALANCED';
+  const validProfile = Object.hasOwn(DESIGN_PROFILE_SPECS, rawProfile);
+  const profile: DesignProfile = validProfile ? (rawProfile as DesignProfile) : 'BALANCED';
   const profileSpec = DESIGN_PROFILE_SPECS[profile] ?? DESIGN_PROFILE_SPECS.BALANCED;
   const budget = getFabEngineeringPointBudget(state);
   const rawEng = input.engineering ?? { density: 2, efficiency: 2, thermals: 2, reliability: 2 };
@@ -1177,7 +1182,7 @@ export function previewCustomComponentDesign(
   const inferredBranch: TechBranch =
     input.branch ??
     input.componentParams?.branch ??
-    (processNode === 'photonic'
+    (resolvedNode === 'photonic'
       ? focus.toUpperCase() === 'QHASH' &&
         state.unlockedResearch.includes('res_gen7_quantum_coherence') &&
         !state.unlockedResearch.includes('res_gen7_photonic_waveguides')
@@ -1186,7 +1191,7 @@ export function previewCustomComponentDesign(
       : 'SILICON');
 
   const params: FabComponentParams = {
-    ...getDefaultComponentParams(partCategory, processNode, inferredBranch),
+    ...getDefaultComponentParams(partCategory, resolvedNode, inferredBranch),
     ...(input.componentParams ?? {}),
     branch: inferredBranch,
   };
@@ -1211,8 +1216,8 @@ export function previewCustomComponentDesign(
       subFeature: subSpec.id,
       branch: inferredBranch,
       name: input.name,
-      processNode,
-      generation: NODE_GENERATION[processNode],
+      processNode: resolvedNode,
+      generation: NODE_GENERATION[resolvedNode],
       unitCostUsd: 0,
       wholesaleValueUsd: 0,
     },
@@ -1221,6 +1226,17 @@ export function previewCustomComponentDesign(
     primaryWatts: 0,
     primaryHeatC: 0,
   });
+
+  if (!validNode) {
+    return failRes(
+      `Unknown process node "${input.processNode}". Valid nodes: 7nm, 5nm, 3nm, 2nm, 1nm, photonic (Gen-7 Quantum & Photonic both use "photonic").`
+    );
+  }
+  if (!validProfile) {
+    return failRes(
+      `Invalid design profile "${input.profile}". Valid profiles: PERF, BALANCED, EFF, COMPACT.`
+    );
+  }
 
   const usedPts = eng.density + eng.efficiency + eng.thermals + eng.reliability;
   if (usedPts > budget) {
@@ -2071,7 +2087,7 @@ export function designCustomComponentBlueprint(
       ? recordDivisionFinancials(state.conglomerate, 'HARDWARE_ENG', { expenseUsd: preview.nreCostUsd })
       : state.conglomerate;
 
-  const profileSpec = DESIGN_PROFILE_SPECS[preview.designProfile];
+  const profileSpec = DESIGN_PROFILE_SPECS[preview.designProfile] ?? DESIGN_PROFILE_SPECS.BALANCED;
   const nextState = applyActionAffinity(
     {
       ...state,

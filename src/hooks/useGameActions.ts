@@ -69,6 +69,7 @@ import {
 import { createScenarioState } from '../engine/scenarios';
 import {
   advanceOneStep,
+  applyBankruptcyRecovery,
   applyActionAffinity,
   buildDefaultConglomerate,
   BUSINESS_ORDER,
@@ -1925,9 +1926,7 @@ export function useGameActions() {
       const t = prev.rigs.find((r) => r.id === rigId);
       if (!t) return prev;
       const val = calculateRigResaleValue(t, prev);
-      soundFx.playCash();
-      showBanner(`Sold ${t.name} for ${formatUsd(val)}.`);
-      return {
+      const updated: GameState = {
         ...prev,
         cash: prev.cash + val,
         stats: {
@@ -1940,6 +1939,14 @@ export function useGameActions() {
         ].slice(0, 200),
         rigs: prev.rigs.filter((r) => r.id !== rigId),
       };
+      const rescue = applyBankruptcyRecovery(updated);
+      soundFx.playCash();
+      if (rescue.recovered) {
+        showBanner(`Sold ${t.name} for ${formatUsd(val)} — Emergency Recovery supplied a rescue rig.`);
+        return rescue.nextState;
+      }
+      showBanner(`Sold ${t.name} for ${formatUsd(val)}.`);
+      return updated;
     });
     return refund;
   };
@@ -2015,12 +2022,13 @@ export function useGameActions() {
     if (!target) return { ok: false, summary: `Backup rig #${backupIdx + 1} not found.` };
     const val = calculateRigResaleValue(target, state);
     soundFx.playCash();
+    let rescueTriggered = false;
     setState((prev) => {
       if (!prev) return prev;
       const item = (prev.backupRigs ?? [])[backupIdx];
       if (!item) return prev;
       const saleVal = calculateRigResaleValue(item, prev);
-      return {
+      const updated: GameState = {
         ...prev,
         cash: prev.cash + saleVal,
         backupRigs: (prev.backupRigs ?? []).filter((_r, i) => i !== backupIdx),
@@ -2033,8 +2041,28 @@ export function useGameActions() {
           ...(prev.transactions ?? []),
         ].slice(0, 200),
       };
+      const rescue = applyBankruptcyRecovery(updated);
+      rescueTriggered = rescue.recovered;
+      return rescue.recovered ? rescue.nextState : updated;
     });
-    return { ok: true, summary: `Sold backup rig ${target.name} for ${formatUsd(val)}.` };
+    return {
+      ok: true,
+      summary: `Sold backup rig ${target.name} for ${formatUsd(val)}.${
+        rescueTriggered ? ' Emergency Recovery deployed a starter rescue miner so operations can continue.' : ''
+      }`,
+    };
+  };
+
+  const handleEmergencyRescue = (): { ok: boolean; summary: string } => {
+    if (!state) return { ok: false, summary: 'No active game.' };
+    const preview = applyBankruptcyRecovery(state, true);
+    if (!preview.recovered) {
+      return { ok: false, summary: preview.summary };
+    }
+    soundFx.playMilestone();
+    showBanner('Emergency Hardware Recovery Grant activated.');
+    setState((prev) => (prev ? applyBankruptcyRecovery(prev, true).nextState : prev));
+    return { ok: true, summary: preview.summary };
   };
 
   const handleRenameRig = (rigId: string, name: string) => {
@@ -5025,6 +5053,7 @@ export function useGameActions() {
     handleRetireRig,
     handleDeployBackupRig,
     handleSellBackupRig,
+    handleEmergencyRescue,
     handleRenameRig,
     handleDeployRig,
     handleCloneRig,
